@@ -4,6 +4,7 @@ import type {
   ExportRequest,
   ExportResponse,
   GenerateRequest,
+  PlanResponse,
   GenerateResponse,
 } from '../types/embroidery'
 
@@ -43,6 +44,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  plan: (body: ExportRequest) =>
+    request<PlanResponse>('/api/export/plan', { method: 'POST', body: JSON.stringify(body) }),
   exportPes: (body: ExportRequest) =>
     request<ExportResponse>('/api/export/pes', { method: 'POST', body: JSON.stringify(body) }),
   autopunch: (file: File, mmPerPx: number, opt: AutoPunchOptions) => {

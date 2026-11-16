@@ -110,6 +110,17 @@ export interface ExportThread {
   stitches: number
 }
 
+export type ExportSummary = ExportResponse['summary']
+
+/** シミュレータ用の縫製プラン (PES と同じコマンド列) */
+export interface PlanResponse {
+  /** コマンド座標 (0.1mm) の原点のデザイン座標 (mm) */
+  origin_mm: [number, number]
+  /** [x, y, code]  code: 0=針落ち 1=ジャンプ 2=糸切り 3=色替え 4=終了 */
+  commands: [number, number, number][]
+  summary: ExportSummary
+}
+
 export interface ExportResponse {
   filename: string
   data_base64: string

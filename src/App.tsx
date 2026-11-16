@@ -10,6 +10,7 @@ import { SewingOrderPanel } from './components/SewingOrderPanel'
 import { AutoPunchPanel } from './components/AutoPunchPanel'
 import { PhotoStitchPanel } from './components/PhotoStitchPanel'
 import { ExportPanel } from './components/ExportPanel'
+import { Simulator } from './components/Simulator'
 import { TYPE_LABEL } from './labels'
 import { api } from './api/client'
 import { useHistory } from './hooks/useHistory'
@@ -32,6 +33,7 @@ import {
   type AutoPunchOptions,
   type GenerateResponse,
   type PhotoOptions,
+  type PlanResponse,
   type StitchType,
   type Underlay,
 } from './types/embroidery'
@@ -74,6 +76,8 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [backend, setBackend] = useState<'checking' | 'ok' | 'down'>('checking')
   const [hasReference, setHasReference] = useState(false)
+  const [simPlan, setSimPlan] = useState<PlanResponse | null>(null)
+  const [simBusy, setSimBusy] = useState(false)
   const [punch, setPunch] = useState<{ busy: boolean; error: string | null; count: number | null }>({ busy: false, error: null, count: null })
 
   // バックエンドの死活確認 (再起動しても表示が戻るよう定期的に)
@@ -200,6 +204,26 @@ export default function App() {
   const updatePhoto = (patch: Partial<PhotoOptions>) => {
     if (!selected?.photo) return
     update({ photo: { ...selected.photo, ...patch } })
+  }
+
+  const exportRequest = (name = 'StichApp') => ({
+    name,
+    hoop_width_mm: HOOP.width,
+    hoop_height_mm: HOOP.height,
+    paths: shapes.filter((s) => s.visible).map(toStitchPath),
+  })
+
+  // 2.5 シミュレーション: PES と同じ縫製プランを取得して再生
+  const openSimulator = async () => {
+    setSimBusy(true)
+    setError(null)
+    try {
+      setSimPlan(await api.plan(exportRequest()))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSimBusy(false)
+    }
   }
 
   const generate = async () => {
@@ -353,6 +377,9 @@ export default function App() {
           <button className={`${btnOn} w-full`} disabled={busy || !shapes.some((s) => s.visible)} onClick={generate}>
             {busy ? '演算中…' : 'ステッチ生成'}
           </button>
+          <button className={`${btn} w-full`} disabled={simBusy || !shapes.some((s) => s.visible)} onClick={() => void openSimulator()}>
+            {simBusy ? '準備中…' : '▶ 縫製シミュレーション'}
+          </button>
           <button className={`${btn} w-full`} onClick={() => { canvas.current?.clearStitches(); setResult(null) }}>
             プレビュー消去
           </button>
@@ -368,17 +395,11 @@ export default function App() {
           <hr />
           <ExportPanel
             disabled={!shapes.some((s) => s.visible)}
-            onExport={(name) =>
-              api.exportPes({
-                name,
-                hoop_width_mm: HOOP.width,
-                hoop_height_mm: HOOP.height,
-                paths: shapes.filter((s) => s.visible).map(toStitchPath),
-              })
-            }
+            onExport={(name) => api.exportPes(exportRequest(name))}
           />
         </aside>
       </div>
+      {simPlan && <Simulator plan={simPlan} hoopMm={HOOP} onClose={() => setSimPlan(null)} />}
     </div>
   )
 }
