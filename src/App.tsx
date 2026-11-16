@@ -9,6 +9,7 @@ import {
 import { SewingOrderPanel } from './components/SewingOrderPanel'
 import { AutoPunchPanel } from './components/AutoPunchPanel'
 import { PhotoStitchPanel } from './components/PhotoStitchPanel'
+import { ExportPanel } from './components/ExportPanel'
 import { TYPE_LABEL } from './labels'
 import { api } from './api/client'
 import { useHistory } from './hooks/useHistory'
@@ -75,8 +76,12 @@ export default function App() {
   const [hasReference, setHasReference] = useState(false)
   const [punch, setPunch] = useState<{ busy: boolean; error: string | null; count: number | null }>({ busy: false, error: null, count: null })
 
+  // バックエンドの死活確認 (再起動しても表示が戻るよう定期的に)
   useEffect(() => {
-    api.health().then(() => setBackend('ok'), () => setBackend('down'))
+    const check = () => api.health().then(() => setBackend('ok'), () => setBackend('down'))
+    void check()
+    const t = setInterval(check, 10_000)
+    return () => clearInterval(t)
   }, [])
 
   // Undo などで選択中の図形が消えた場合は未選択として扱う
@@ -360,6 +365,18 @@ export default function App() {
               <dt>縫製時間</dt><dd>約 {result.stats.estimated_minutes.toFixed(1)} 分</dd>
             </dl>
           )}
+          <hr />
+          <ExportPanel
+            disabled={!shapes.some((s) => s.visible)}
+            onExport={(name) =>
+              api.exportPes({
+                name,
+                hoop_width_mm: HOOP.width,
+                hoop_height_mm: HOOP.height,
+                paths: shapes.filter((s) => s.visible).map(toStitchPath),
+              })
+            }
+          />
         </aside>
       </div>
     </div>

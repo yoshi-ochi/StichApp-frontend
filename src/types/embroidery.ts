@@ -94,6 +94,37 @@ export interface AutoPunchResponse {
   shapes: AutoPunchShape[]
 }
 
+export interface ExportRequest extends GenerateRequest {
+  name: string
+  hoop_width_mm: number
+  hoop_height_mm: number
+}
+
+export interface ExportThread {
+  order: number
+  /** デザイン上の色 */
+  color: string
+  pec_index: number
+  pec_name: string
+  pec_hex: string
+  stitches: number
+}
+
+export interface ExportResponse {
+  filename: string
+  data_base64: string
+  summary: {
+    stitch_count: number
+    trims: number
+    jumps: number
+    color_changes: number
+    width_mm: number
+    height_mm: number
+    threads: ExportThread[]
+    warnings: string[]
+  }
+}
+
 export interface GenerateResponse {
   blocks: StitchBlock[]
   stats: {

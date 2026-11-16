@@ -1,4 +1,11 @@
-import type { AutoPunchOptions, AutoPunchResponse, GenerateRequest, GenerateResponse } from '../types/embroidery'
+import type {
+  AutoPunchOptions,
+  AutoPunchResponse,
+  ExportRequest,
+  ExportResponse,
+  GenerateRequest,
+  GenerateResponse,
+} from '../types/embroidery'
 
 // 公開リポジトリなので秘密情報は置かない。接続先は環境変数のみで切り替える。
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''
@@ -36,6 +43,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  exportPes: (body: ExportRequest) =>
+    request<ExportResponse>('/api/export/pes', { method: 'POST', body: JSON.stringify(body) }),
   autopunch: (file: File, mmPerPx: number, opt: AutoPunchOptions) => {
     const form = new FormData()
     form.append('file', file)
