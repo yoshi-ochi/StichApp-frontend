@@ -1,4 +1,6 @@
 import type {
+  AnalysisRequest,
+  AnalysisResponse,
   AutoPunchOptions,
   AutoPunchResponse,
   ExportRequest,
@@ -46,6 +48,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  analysis: (body: AnalysisRequest) =>
+    request<AnalysisResponse>('/api/analysis', { method: 'POST', body: JSON.stringify(body) }),
   cutline: (body: CutlineRequest) =>
     request<CutlineResponse>('/api/cutline', { method: 'POST', body: JSON.stringify(body) }),
   plan: (body: ExportRequest) =>

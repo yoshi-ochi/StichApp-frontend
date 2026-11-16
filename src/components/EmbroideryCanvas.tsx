@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react'
-import { ActiveSelection, Canvas, FabricImage, Group, Path, Point as FPoint, Polyline, Rect, filters, util, type TPointerEventInfo } from 'fabric'
-import type { Point, StitchBlock } from '../types/embroidery'
+import { ActiveSelection, Canvas, FabricImage, FabricObject, Group, Path, Point as FPoint, Polyline, Rect, filters, util, type TPointerEventInfo } from 'fabric'
+import type { Heatmap, Point, StitchBlock } from '../types/embroidery'
 import { ellipseModel, polygonModel, rectModel, toSvgPath, type Anchor, type PathModel, type Vec } from '../canvas/pathModel'
 import { createShape, currentModel, isShape, replaceShape, shapeStyle, type ShapeObject } from '../canvas/shapes'
 import { NodeEditor, isControl } from '../canvas/nodeEditor'
@@ -32,6 +32,8 @@ export interface CanvasHandle {
   getReference: () => { file: File; mmPerPx: number; width: number; height: number } | null
   /** 元画像のピクセル座標 → キャンバス (シーン) 座標。下絵の位置・拡大・回転を反映 */
   referenceToScene: (pts: Point[]) => Vec[]
+  /** 3-2 解析結果の重ね表示 (密度ヒートマップ・縫い上がり予測の外形)。null で消す */
+  showAnalysis: (a: { heatmap: Heatmap | null; predicted: Point[][] } | null) => void
   /** カットラインのプレビュー (mm)。null で消す */
   showCutLine: (paths: Point[][] | null) => void
   /** 保存用: 下絵の画像と現在の配置 */
@@ -75,6 +77,7 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
   const refDataUrl = useRef<string | null>(null)
   const stitchLayer = useRef<Group | null>(null)
   const cutLayer = useRef<Group | null>(null)
+  const analysisLayer = useRef<Group | null>(null)
   // イベントハンドラから最新の props を参照するための ref
   const latest = useRef({ tool, sides, onCreate, onGeometry, onSelect })
   useLayoutEffect(() => {
@@ -464,6 +467,32 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
       }
     },
     isEditingNodes: () => !!editorRef.current?.target,
+    showAnalysis(a) {
+      const canvas = canvasRef.current
+      if (!canvas) return
+      if (analysisLayer.current) canvas.remove(analysisLayer.current)
+      analysisLayer.current = null
+      if (!a) {
+        canvas.requestRenderAll()
+        return
+      }
+      const items: FabricObject[] = []
+      if (a.heatmap) items.push(heatmapImage(a.heatmap))
+      for (const p of a.predicted) {
+        if (p.length < 3) continue
+        items.push(
+          new Polyline([...p, p[0]].map(([x, y]) => ({ x: x * PX_PER_MM, y: y * PX_PER_MM })), {
+            fill: 'transparent', stroke: '#7c3aed', strokeWidth: 1.5, strokeDashArray: [3, 3], objectCaching: false,
+          }),
+        )
+      }
+      if (items.length) {
+        analysisLayer.current = new Group(items, { selectable: false, evented: false })
+        canvas.add(analysisLayer.current)
+        canvas.bringObjectToFront(analysisLayer.current)
+      }
+      canvas.requestRenderAll()
+    },
     showCutLine(paths) {
       const canvas = canvasRef.current
       if (!canvas) return
@@ -506,4 +535,41 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
   }))
 
   return <div ref={hostRef} className="inline-block shadow-md" />
+}
+
+/** 密度 → 色 (緑 = 普通 / 黄 = 注意 / 赤 = 危険)。0 は透明 */
+function heatColor(v: number, warn: number, danger: number): [number, number, number, number] {
+  if (v <= 0.05) return [0, 0, 0, 0]
+  const stops: [number, [number, number, number]][] = [
+    [0, [59, 130, 246]],
+    [warn * 0.6, [34, 197, 94]],
+    [warn, [234, 179, 8]],
+    [danger, [220, 38, 38]],
+  ]
+  let i = 0
+  while (i < stops.length - 2 && v > stops[i + 1][0]) i++
+  const [v0, c0] = stops[i]
+  const [v1, c1] = stops[i + 1]
+  const t = Math.min(1, Math.max(0, (v - v0) / (v1 - v0)))
+  return [0, 1, 2].map((k) => Math.round(c0[k] + (c1[k] - c0[k]) * t)).concat([150]) as [number, number, number, number]
+}
+
+function heatmapImage(h: Heatmap): FabricImage {
+  const el = document.createElement('canvas')
+  el.width = h.cols
+  el.height = h.rows
+  const ctx = el.getContext('2d')!
+  const img = ctx.createImageData(h.cols, h.rows)
+  h.values.forEach((v, i) => img.data.set(heatColor(v, h.warn, h.danger), i * 4))
+  ctx.putImageData(img, 0, 0)
+  const scale = h.cell_mm * PX_PER_MM
+  return new FabricImage(el, {
+    left: h.origin[0] * PX_PER_MM,
+    top: h.origin[1] * PX_PER_MM,
+    originX: 'left',
+    originY: 'top',
+    scaleX: scale,
+    scaleY: scale,
+    imageSmoothing: false,
+  })
 }

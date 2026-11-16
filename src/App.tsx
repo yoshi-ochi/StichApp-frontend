@@ -12,6 +12,7 @@ import { PhotoStitchPanel } from './components/PhotoStitchPanel'
 import { ExportPanel } from './components/ExportPanel'
 import { Simulator } from './components/Simulator'
 import { PatchPanel, type BorderOptions, type CutOptions } from './components/PatchPanel'
+import { AnalysisPanel, type AnalysisSettings } from './components/AnalysisPanel'
 import { TYPE_LABEL } from './labels'
 import { api } from './api/client'
 import { useHistory } from './hooks/useHistory'
@@ -34,6 +35,7 @@ import {
   CLOSED_TYPES,
   FILL_TYPES,
   OPEN_TYPES,
+  type AnalysisResponse,
   type AutoPunchOptions,
   type CutlineResponse,
   type GenerateResponse,
@@ -96,6 +98,9 @@ export default function App() {
   const [simBusy, setSimBusy] = useState(false)
   // カットライン: 計算したときのドキュメントと組で持ち、図形が変わったら無効にする
   const [cutState, setCutState] = useState<{ res: CutlineResponse; doc: DesignDoc } | null>(null)
+  // 3-2 解析: カットラインと同様、計算時のドキュメントと組で持つ
+  const [analysisState, setAnalysisState] = useState<{ res: AnalysisResponse; doc: DesignDoc } | null>(null)
+  const [overlay, setOverlay] = useState({ heatmap: true, predicted: true })
   const [punch, setPunch] = useState<{ busy: boolean; error: string | null; count: number | null }>({ busy: false, error: null, count: null })
 
   // バックエンドの死活確認 (再起動しても表示が戻るよう定期的に)
@@ -364,6 +369,23 @@ export default function App() {
     setNotice({ kind: 'info', text: `縁取りサテンを ${borders.length} 本追加しました (縫い順の最後)` })
   }
 
+  // 3-2 糸量・時間・歪み予測
+  const analysisValid = analysisState !== null && analysisState.doc === shapes
+  useEffect(() => {
+    const a = analysisValid ? analysisState?.res : null
+    canvas.current?.showAnalysis(
+      a ? { heatmap: overlay.heatmap ? a.heatmap : null, predicted: overlay.predicted ? a.shapes.map((s) => s.predicted) : [] } : null,
+    )
+  }, [analysisState, analysisValid, overlay])
+
+  const runAnalysis = async (s: AnalysisSettings) => {
+    const res = await api.analysis({ paths: shapes.filter((x) => x.visible).map(toStitchPath), ...s })
+    setAnalysisState({ res, doc: shapes })
+  }
+
+  const applyPull = (values: Record<string, number>) =>
+    commit((doc) => doc.map((s) => (s.id in values ? { ...s, pull_compensation: values[s.id] } : s)))
+
   // 2.5 シミュレーション: PES と同じ縫製プランを取得して再生
   const openSimulator = async () => {
     setSimBusy(true)
@@ -586,6 +608,20 @@ export default function App() {
               <dt>縫製時間</dt><dd>約 {result.stats.estimated_minutes.toFixed(1)} 分</dd>
             </dl>
           )}
+          <hr />
+          <AnalysisPanel
+            disabled={!shapes.some((s) => s.visible)}
+            result={analysisState?.res ?? null}
+            stale={!!analysisState && !analysisValid}
+            overlay={overlay}
+            onOverlayChange={setOverlay}
+            onRun={runAnalysis}
+            onSelectShape={(id) => {
+              setTool('select')
+              setSelectedId(id)
+            }}
+            onApply={applyPull}
+          />
           <hr />
           <PatchPanel
             name={projectName}

@@ -156,6 +156,55 @@ export interface CutlineResponse {
   dxf: string
 }
 
+export type FabricKey = 'woven_stable' | 'woven' | 'pile' | 'knit'
+
+export interface AnalysisRequest extends GenerateRequest {
+  fabric: FabricKey
+  /** ミシンの縫製速度 (針/分) */
+  spm: number
+}
+
+export interface Heatmap {
+  origin: [number, number]
+  cell_mm: number
+  cols: number
+  rows: number
+  /** 行優先。糸の長さ / 布の面積 (mm/mm²) */
+  values: number[]
+  max: number
+  warn: number
+  danger: number
+}
+
+export interface ShapeAnalysis {
+  id: string
+  type: StitchType
+  area_mm2: number
+  density: number
+  angle: number
+  span_mm: number
+  shrink_mm: number
+  push_mm: number
+  recommended_pull: number
+  current_pull: number
+  residual_mm: number
+  status: 'ok' | 'warn' | 'danger'
+  message: string
+  /** 縫い上がり予測の外形 (mm)。塗りのみ */
+  predicted: Point[]
+}
+
+export interface AnalysisResponse {
+  fabric: { key: FabricKey; label: string; stretch: number }
+  spm: number
+  totals: { stitches: number; trims: number; color_changes: number; top_m: number; bobbin_m: number }
+  time: { sewing_min: number; color_change_min: number; trim_min: number; total_min: number }
+  threads: (ExportThread & { top_m: number; bobbin_m: number })[]
+  heatmap: Heatmap | null
+  shapes: ShapeAnalysis[]
+  warnings: string[]
+}
+
 export interface GenerateResponse {
   blocks: StitchBlock[]
   stats: {
