@@ -36,6 +36,7 @@ npm run dev            # http://localhost:5173
 | `src/hooks/useHistory.ts` | Undo/Redo 履歴（数値入力の連続変更は1秒以内なら1ステップに統合） |
 | `src/components/AutoPunchPanel.tsx` | オートパンチ（下絵 → 色領域の図形。下絵の配置に合わせて配置） |
 | `src/components/PhotoStitchPanel.tsx` | フォトステッチ枠の作成（下絵と同じ位置。画像本体は document.ts の imageStore に保持） |
+| `src/components/PatchPanel.tsx` | ワッペン: 縁取りサテンの追加とカットライン (SVG / DXF) のプレビュー・書き出し |
 | `src/components/ExportPanel.tsx` | PES 書き出し（ダウンロード・糸替え表・警告） |
 | `src/components/Simulator.tsx` | 縫製シミュレーション（PES と同じ縫製プランを再生・色替え停止・布色・拡大） |
 | `src/components/SewingOrderPanel.tsx` | 縫い順リスト（ドラッグ/↑↓で並べ替え、非表示 = 縫わない） |

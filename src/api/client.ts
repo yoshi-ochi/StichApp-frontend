@@ -2,6 +2,8 @@ import type {
   AutoPunchOptions,
   AutoPunchResponse,
   ExportRequest,
+  CutlineRequest,
+  CutlineResponse,
   ExportResponse,
   GenerateRequest,
   PlanResponse,
@@ -44,6 +46,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  cutline: (body: CutlineRequest) =>
+    request<CutlineResponse>('/api/cutline', { method: 'POST', body: JSON.stringify(body) }),
   plan: (body: ExportRequest) =>
     request<PlanResponse>('/api/export/plan', { method: 'POST', body: JSON.stringify(body) }),
   exportPes: (body: ExportRequest) =>

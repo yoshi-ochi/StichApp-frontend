@@ -32,6 +32,8 @@ export interface CanvasHandle {
   getReference: () => { file: File; mmPerPx: number; width: number; height: number } | null
   /** 元画像のピクセル座標 → キャンバス (シーン) 座標。下絵の位置・拡大・回転を反映 */
   referenceToScene: (pts: Point[]) => Vec[]
+  /** カットラインのプレビュー (mm)。null で消す */
+  showCutLine: (paths: Point[][] | null) => void
   /** 保存用: 下絵の画像と現在の配置 */
   getReferenceState: () => ReferenceState | null
   /** 読み込み用: 下絵を配置ごと復元 (null で下絵を外す) */
@@ -72,6 +74,7 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
   const refFile = useRef<File | null>(null)
   const refDataUrl = useRef<string | null>(null)
   const stitchLayer = useRef<Group | null>(null)
+  const cutLayer = useRef<Group | null>(null)
   // イベントハンドラから最新の props を参照するための ref
   const latest = useRef({ tool, sides, onCreate, onGeometry, onSelect })
   useLayoutEffect(() => {
@@ -461,6 +464,25 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
       }
     },
     isEditingNodes: () => !!editorRef.current?.target,
+    showCutLine(paths) {
+      const canvas = canvasRef.current
+      if (!canvas) return
+      if (cutLayer.current) canvas.remove(cutLayer.current)
+      cutLayer.current = null
+      if (paths?.length) {
+        const lines = paths.map(
+          (p) =>
+            new Polyline(
+              [...p, p[0]].map(([x, y]) => ({ x: x * PX_PER_MM, y: y * PX_PER_MM })),
+              { fill: 'transparent', stroke: '#dc2626', strokeWidth: 1.5, strokeDashArray: [6, 3], objectCaching: false },
+            ),
+        )
+        cutLayer.current = new Group(lines, { selectable: false, evented: false })
+        canvas.add(cutLayer.current)
+        canvas.bringObjectToFront(cutLayer.current)
+      }
+      canvas.requestRenderAll()
+    },
     getReference() {
       const img = refImage.current
       if (!img || !refFile.current) return null

@@ -11,12 +11,14 @@ import { AutoPunchPanel } from './components/AutoPunchPanel'
 import { PhotoStitchPanel } from './components/PhotoStitchPanel'
 import { ExportPanel } from './components/ExportPanel'
 import { Simulator } from './components/Simulator'
+import { PatchPanel, type BorderOptions, type CutOptions } from './components/PatchPanel'
 import { TYPE_LABEL } from './labels'
 import { api } from './api/client'
 import { useHistory } from './hooks/useHistory'
 import {
   DEFAULT_LENGTH,
   DEFAULT_PHOTO,
+  PX_PER_MM,
   imageStore,
   moveItem,
   newShape,
@@ -33,6 +35,7 @@ import {
   FILL_TYPES,
   OPEN_TYPES,
   type AutoPunchOptions,
+  type CutlineResponse,
   type GenerateResponse,
   type PhotoOptions,
   type PlanResponse,
@@ -91,6 +94,8 @@ export default function App() {
   const hasReference = refName !== null
   const [simPlan, setSimPlan] = useState<PlanResponse | null>(null)
   const [simBusy, setSimBusy] = useState(false)
+  // カットライン: 計算したときのドキュメントと組で持ち、図形が変わったら無効にする
+  const [cutState, setCutState] = useState<{ res: CutlineResponse; doc: DesignDoc } | null>(null)
   const [punch, setPunch] = useState<{ busy: boolean; error: string | null; count: number | null }>({ busy: false, error: null, count: null })
 
   // バックエンドの死活確認 (再起動しても表示が戻るよう定期的に)
@@ -323,6 +328,42 @@ export default function App() {
     paths: shapes.filter((s) => s.visible).map(toStitchPath),
   })
 
+  // 3-1 カットライン / 縁取り
+  const cut = cutState && cutState.doc === shapes ? cutState.res : null
+  useEffect(() => {
+    canvas.current?.showCutLine(cut?.paths ?? null)
+  }, [cut])
+
+  const cutlineRequest = (margin_mm: number, mode: CutOptions['mode']) => ({
+    ...exportRequest(),
+    margin_mm,
+    mode,
+    smooth: true,
+  })
+
+  const computeCut = async (opt: CutOptions) => {
+    const res = await api.cutline(cutlineRequest(opt.margin_mm, opt.mode))
+    setCutState({ res, doc: shapes })
+    return res
+  }
+
+  const addBorder = async (opt: BorderOptions) => {
+    // 縁取りの内側が塗りに 0.5mm 重なるよう、中心線を (幅/2 - 0.5) 外側に置く
+    const res = await api.cutline(cutlineRequest(Math.max(0, opt.width_mm / 2 - 0.5), opt.mode))
+    if (!res.paths.length) throw new Error('縫う図形がありません')
+    const borders = res.paths.map((p) => ({
+      ...newShape({ closed: true, anchors: p.map(([x, y]) => ({ x: x * PX_PER_MM, y: y * PX_PER_MM })) }),
+      type: 'satin_line' as const,
+      satin_width: opt.width_mm,
+      density: 0.4,
+      pull_compensation: 0.2,
+      underlay: 'edge' as const,
+      color: opt.color,
+    }))
+    commit((doc) => [...doc, ...borders])
+    setNotice({ kind: 'info', text: `縁取りサテンを ${borders.length} 本追加しました (縫い順の最後)` })
+  }
+
   // 2.5 シミュレーション: PES と同じ縫製プランを取得して再生
   const openSimulator = async () => {
     setSimBusy(true)
@@ -545,6 +586,14 @@ export default function App() {
               <dt>縫製時間</dt><dd>約 {result.stats.estimated_minutes.toFixed(1)} 分</dd>
             </dl>
           )}
+          <hr />
+          <PatchPanel
+            name={projectName}
+            disabled={!shapes.some((s) => s.visible)}
+            cut={cut}
+            onCompute={computeCut}
+            onAddBorder={addBorder}
+          />
           <hr />
           <ExportPanel
             name={projectName}

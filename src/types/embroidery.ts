@@ -136,6 +136,26 @@ export interface ExportResponse {
   }
 }
 
+export interface CutlineRequest extends GenerateRequest {
+  /** 縫い上がりの外周からの余白 (mm) */
+  margin_mm: number
+  /** contour = 形に沿う / hull = 凸包 (外接する凸形状) */
+  mode: 'contour' | 'hull'
+  smooth: boolean
+  hoop_width_mm: number
+  hoop_height_mm: number
+}
+
+export interface CutlineResponse {
+  /** 閉じた外周 (mm, フープ座標) */
+  paths: Point[][]
+  length_mm: number
+  width_mm: number
+  height_mm: number
+  svg: string
+  dxf: string
+}
+
 export interface GenerateResponse {
   blocks: StitchBlock[]
   stats: {
