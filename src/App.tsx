@@ -1,23 +1,20 @@
-import { useEffect, useRef, useState } from 'react'
-import { EmbroideryCanvas, type CanvasHandle, type ReferenceOptions, type Tool } from './components/EmbroideryCanvas'
-import { api } from './api/client'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  CLOSED_TYPES,
-  OPEN_TYPES,
-  type GenerateResponse,
-  type StitchPath,
-  type StitchType,
-  type Underlay,
-} from './types/embroidery'
+  EmbroideryCanvas,
+  type CanvasHandle,
+  type GeometryChange,
+  type ReferenceOptions,
+  type Tool,
+} from './components/EmbroideryCanvas'
+import { SewingOrderPanel } from './components/SewingOrderPanel'
+import { TYPE_LABEL } from './labels'
+import { api } from './api/client'
+import { useHistory } from './hooks/useHistory'
+import { DEFAULT_LENGTH, moveItem, newShape, toStitchPath, type DesignDoc, type ShapeMeta } from './document'
+import type { PathModel } from './canvas/pathModel'
+import { CLOSED_TYPES, OPEN_TYPES, type GenerateResponse, type StitchType, type Underlay } from './types/embroidery'
 
 const HOOP = { width: 100, height: 100 } // mm (ブラザー 10x10 枠)
-
-const TYPE_LABEL: Record<StitchType, string> = {
-  fill_tatami: 'タタミ縫い',
-  fill_satin: 'サテン縫い',
-  running: 'ランニング',
-  triple_running: 'トリプルランニング',
-}
 
 const UNDERLAY_LABEL: Record<Underlay, string> = {
   none: 'なし',
@@ -28,46 +25,28 @@ const UNDERLAY_LABEL: Record<Underlay, string> = {
 
 const TOOLS: { id: Tool; label: string; hint: string }[] = [
   { id: 'select', label: '選択', hint: 'ダブルクリックでノード編集 (アンカーのダブルクリックで角/スムーズ切替・Delete で削除・Esc で終了)' },
-  { id: 'pen', label: 'ペン', hint: 'クリックで角・ドラッグで曲線 / 始点クリックで領域・ダブルクリックか Enter でライン確定 / Esc で取消' },
+  { id: 'pen', label: 'ペン', hint: 'クリックで角・ドラッグで曲線 / 始点クリックで領域・ダブルクリックか Enter でライン確定 / Ctrl+Z で1点戻す / Esc で取消' },
   { id: 'rect', label: '四角', hint: 'ドラッグで作成 (Shift で正方形)' },
   { id: 'ellipse', label: '円', hint: 'ドラッグで作成 (Shift で正円)' },
   { id: 'star', label: '星', hint: '中心からドラッグで作成' },
   { id: 'polygon', label: '多角形', hint: '中心からドラッグで作成' },
 ]
 
-/** 縫い種ごとの推奨針目長 (mm) */
-const DEFAULT_LENGTH: Record<StitchType, number> = {
-  fill_tatami: 4.0,
-  fill_satin: 7.0,
-  running: 2.5,
-  triple_running: 2.5,
-}
-
-type ShapeMeta = Omit<StitchPath, 'coordinates'>
-
-function defaults(id: string, kind: 'closed' | 'open'): ShapeMeta {
-  return {
-    id,
-    type: kind === 'closed' ? 'fill_tatami' : 'running',
-    angle: 45,
-    density: 0.4,
-    pull_compensation: 0.3,
-    stitch_length: kind === 'closed' ? DEFAULT_LENGTH.fill_tatami : DEFAULT_LENGTH.running,
-    underlay: 'edge_fill',
-    color: '#1e3a8a',
-  }
-}
-
 const btn = 'rounded px-3 py-1.5 text-sm border border-slate-300 hover:bg-slate-100 disabled:opacity-40'
 const btnOn = 'rounded px-3 py-1.5 text-sm border border-blue-600 bg-blue-600 text-white'
 
+const isTyping = (e: KeyboardEvent) => {
+  const t = e.target as HTMLElement | null
+  return !!t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')
+}
+
 export default function App() {
   const canvas = useRef<CanvasHandle>(null)
+  const { state: shapes, commit, undo, redo, canUndo, canRedo } = useHistory<DesignDoc>([])
   const [tool, setTool] = useState<Tool>('select')
   const [sides, setSides] = useState(5)
   const [reference, setReference] = useState<ReferenceOptions>({ opacity: 0.5, locked: true, grayscale: false, invert: false })
-  const [shapes, setShapes] = useState<ShapeMeta[]>([])
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [rawSelectedId, setSelectedId] = useState<string | null>(null)
   const [result, setResult] = useState<GenerateResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -77,16 +56,64 @@ export default function App() {
     api.health().then(() => setBackend('ok'), () => setBackend('down'))
   }, [])
 
-  const selected = shapes.find((s) => s.id === selectedId) ?? null
+  // Undo などで選択中の図形が消えた場合は未選択として扱う
+  const selected = shapes.find((s) => s.id === rawSelectedId) ?? null
+  const selectedId = selected?.id ?? null
   const isClosed = selected ? CLOSED_TYPES.includes(selected.type) : false
-  const colors = Object.fromEntries(shapes.map((s) => [s.id, s.color]))
 
-  const update = (patch: Partial<ShapeMeta>) =>
-    setShapes((prev) => prev.map((s) => (s.id === selectedId ? { ...s, ...patch } : s)))
+  // ---- ドキュメント操作 (すべて履歴に積む) ----
+  const update = (patch: Partial<ShapeMeta>) => {
+    if (!selectedId) return
+    const key = `meta:${selectedId}:${Object.keys(patch).join(',')}`
+    commit((doc) => doc.map((s) => (s.id === selectedId ? { ...s, ...patch } : s)), key)
+  }
+
+  const create = (model: PathModel) => {
+    const shape = newShape(model)
+    commit((doc) => [...doc, shape])
+    setTool('select')
+    setSelectedId(shape.id)
+  }
+
+  const applyGeometry = (changes: GeometryChange[]) => {
+    const byId = new Map(changes.map((c) => [c.id, c.model]))
+    commit((doc) => doc.map((s) => (byId.has(s.id) ? { ...s, model: byId.get(s.id)! } : s)))
+  }
+
+  const remove = useCallback(
+    (id: string) => {
+      commit((doc) => doc.filter((s) => s.id !== id))
+      setSelectedId(null)
+    },
+    [commit],
+  )
+
+  const move = (from: number, to: number) => commit((doc) => moveItem(doc, from, to))
+  const toggleVisible = (id: string) => commit((doc) => doc.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s)))
+
+  // ---- キーボード: Undo / Redo / 削除 ----
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isTyping(e)) return
+      const mod = e.ctrlKey || e.metaKey
+      const k = e.key.toLowerCase()
+      if (mod && k === 'z' && !e.shiftKey) {
+        e.preventDefault()
+        undo()
+      } else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) {
+        e.preventDefault()
+        redo()
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId && !canvas.current?.isEditingNodes()) {
+        e.preventDefault()
+        remove(selectedId)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [undo, redo, remove, selectedId])
 
   const generate = async () => {
-    const geo = canvas.current?.getGeometry() ?? {}
-    const paths: StitchPath[] = shapes.filter((s) => geo[s.id]).map((s) => ({ ...s, coordinates: geo[s.id] }))
+    const paths = shapes.filter((s) => s.visible).map(toStitchPath)
     setBusy(true)
     setError(null)
     try {
@@ -104,6 +131,9 @@ export default function App() {
     <div className="flex h-full flex-col bg-slate-50 text-slate-800">
       <header className="flex items-center gap-2 border-b bg-white px-4 py-2">
         <h1 className="mr-4 font-semibold">StichApp</h1>
+        <button className={btn} disabled={!canUndo} onClick={undo} title="元に戻す (Ctrl+Z)">↶</button>
+        <button className={btn} disabled={!canRedo} onClick={redo} title="やり直し (Ctrl+Y / Ctrl+Shift+Z)">↷</button>
+        <span className="mx-1 h-6 border-l" />
         {TOOLS.map((t) => (
           <button key={t.id} className={tool === t.id ? btnOn : btn} onClick={() => setTool(t.id)}>{t.label}</button>
         ))}
@@ -115,7 +145,7 @@ export default function App() {
           </label>
         )}
         <span className="ml-2 truncate text-xs text-slate-500">{TOOLS.find((t) => t.id === tool)?.hint}</span>
-        <span className="ml-auto text-xs">
+        <span className="ml-auto shrink-0 text-xs">
           API:{' '}
           <span className={backend === 'ok' ? 'text-green-600' : backend === 'down' ? 'text-red-600' : 'text-slate-400'}>
             {backend === 'ok' ? '接続OK' : backend === 'down' ? '未接続' : '確認中'}
@@ -124,8 +154,8 @@ export default function App() {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {/* 左: 下絵管理 (2.1) */}
-        <aside className="w-60 space-y-3 overflow-y-auto border-r bg-white p-4 text-sm">
+        {/* 左: 下絵管理 (2.1) + 縫い順 */}
+        <aside className="w-64 space-y-3 overflow-y-auto border-r bg-white p-4 text-sm">
           <h2 className="font-semibold">下絵</h2>
           <input
             type="file"
@@ -147,6 +177,17 @@ export default function App() {
               {label}
             </label>
           ))}
+          <hr />
+          <SewingOrderPanel
+            shapes={shapes}
+            selectedId={selectedId}
+            onSelect={(id) => {
+              setTool('select')
+              setSelectedId(id)
+            }}
+            onMove={move}
+            onToggleVisible={toggleVisible}
+          />
         </aside>
 
         {/* 中央: キャンバス */}
@@ -154,14 +195,13 @@ export default function App() {
           <EmbroideryCanvas
             ref={canvas}
             hoopMm={HOOP}
+            shapes={shapes}
+            selectedId={selectedId}
             tool={tool}
             sides={sides}
             reference={reference}
-            colors={colors}
-            onShapeCreated={(id, kind) => {
-              setShapes((prev) => [...prev, defaults(id, kind)])
-              setTool('select')
-            }}
+            onCreate={create}
+            onGeometry={applyGeometry}
             onSelect={setSelectedId}
           />
         </main>
@@ -201,16 +241,12 @@ export default function App() {
               <label className="flex items-center gap-2">
                 糸色 <input type="color" value={selected.color} onChange={(e) => update({ color: e.target.value })} />
               </label>
-              <button className={btn} onClick={() => {
-                canvas.current?.removeShape(selected.id)
-                setShapes((prev) => prev.filter((s) => s.id !== selected.id))
-                setSelectedId(null)
-              }}>削除</button>
+              <button className={btn} onClick={() => remove(selected.id)}>削除</button>
             </>
           )}
 
           <hr />
-          <button className={`${btnOn} w-full`} disabled={busy || shapes.length === 0} onClick={generate}>
+          <button className={`${btnOn} w-full`} disabled={busy || !shapes.some((s) => s.visible)} onClick={generate}>
             {busy ? '演算中…' : 'ステッチ生成'}
           </button>
           <button className={`${btn} w-full`} onClick={() => { canvas.current?.clearStitches(); setResult(null) }}>

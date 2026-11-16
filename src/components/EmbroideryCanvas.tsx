@@ -1,26 +1,13 @@
-import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
-import { Canvas, FabricImage, Group, Path, Polyline, Rect, filters, type TPointerEventInfo } from 'fabric'
-import type { Point, StitchBlock } from '../types/embroidery'
-import {
-  ellipseModel,
-  flatten,
-  polygonModel,
-  rectModel,
-  toSvgPath,
-  type Anchor,
-  type PathModel,
-  type Vec,
-} from '../canvas/pathModel'
-import { createShape, currentModel, isShape, shapeStyle } from '../canvas/shapes'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react'
+import { ActiveSelection, Canvas, FabricImage, Group, Path, Polyline, Rect, filters, type TPointerEventInfo } from 'fabric'
+import type { StitchBlock } from '../types/embroidery'
+import { ellipseModel, polygonModel, rectModel, toSvgPath, type Anchor, type PathModel, type Vec } from '../canvas/pathModel'
+import { createShape, currentModel, isShape, replaceShape, shapeStyle, type ShapeObject } from '../canvas/shapes'
 import { NodeEditor, isControl } from '../canvas/nodeEditor'
-
-/** 1mm あたりのピクセル数 (表示倍率) */
-export const PX_PER_MM = 5
-/** 曲線を折れ線化するときの分割長 (mm) */
-const FLATTEN_STEP_MM = 0.5
+import { PX_PER_MM, type ShapeDoc } from '../document'
 
 export type Tool = 'select' | 'pen' | 'rect' | 'ellipse' | 'star' | 'polygon'
-export const SHAPE_TOOLS: Tool[] = ['rect', 'ellipse', 'star', 'polygon']
+const SHAPE_TOOLS: Tool[] = ['rect', 'ellipse', 'star', 'polygon']
 
 export interface ReferenceOptions {
   opacity: number
@@ -29,24 +16,31 @@ export interface ReferenceOptions {
   invert: boolean
 }
 
+export interface GeometryChange {
+  id: string
+  model: PathModel
+}
+
 export interface CanvasHandle {
   loadReference: (file: File) => Promise<void>
-  removeShape: (id: string) => void
-  /** 全シェイプの現在座標 (mm、曲線は折れ線化済み) を返す */
-  getGeometry: () => Record<string, Point[]>
   showStitches: (blocks: StitchBlock[]) => void
   clearStitches: () => void
+  /** ノード編集中か (Delete キーの扱いを分けるため) */
+  isEditingNodes: () => boolean
 }
 
 interface Props {
   ref: Ref<CanvasHandle>
   hoopMm: { width: number; height: number }
+  /** 描画対象のドキュメント (配列順 = 縫い順 = 重なり順) */
+  shapes: ShapeDoc[]
+  selectedId: string | null
   tool: Tool
   /** 星・多角形の頂点数 */
   sides: number
   reference: ReferenceOptions
-  colors: Record<string, string>
-  onShapeCreated: (id: string, kind: 'closed' | 'open') => void
+  onCreate: (model: PathModel) => void
+  onGeometry: (changes: GeometryChange[]) => void
   onSelect: (id: string | null) => void
 }
 
@@ -59,15 +53,17 @@ const isTyping = (e: KeyboardEvent) => {
   return !!t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')
 }
 
-export function EmbroideryCanvas({ ref, hoopMm, tool, sides, reference, colors, onShapeCreated, onSelect }: Props) {
+export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides, reference, onCreate, onGeometry, onSelect }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<Canvas | null>(null)
   const editorRef = useRef<NodeEditor | null>(null)
   const refImage = useRef<FabricImage | null>(null)
   const stitchLayer = useRef<Group | null>(null)
   // イベントハンドラから最新の props を参照するための ref
-  const latest = useRef({ tool, sides, colors, onShapeCreated, onSelect })
-  latest.current = { tool, sides, colors, onShapeCreated, onSelect }
+  const latest = useRef({ tool, sides, onCreate, onGeometry, onSelect })
+  useLayoutEffect(() => {
+    latest.current = { tool, sides, onCreate, onGeometry, onSelect }
+  })
 
   // ① Fabric.js キャンバス初期化 + 描画ツール
   useEffect(() => {
@@ -83,7 +79,7 @@ export function EmbroideryCanvas({ ref, hoopMm, tool, sides, reference, colors, 
       preserveObjectStacking: true,
     })
     canvasRef.current = canvas
-    const editor = new NodeEditor(canvas, () => {})
+    const editor = new NodeEditor(canvas, (id, model) => latest.current.onGeometry([{ id, model }]))
     editorRef.current = editor
 
     // フープ枠 (操作不可)
@@ -110,10 +106,7 @@ export function EmbroideryCanvas({ ref, hoopMm, tool, sides, reference, colors, 
 
     const commit = (model: PathModel) => {
       setPreview(null)
-      const id = `obj_${crypto.randomUUID().slice(0, 8)}`
-      canvas.add(createShape(id, model, '#334155'))
-      if (stitchLayer.current) canvas.bringObjectToFront(stitchLayer.current)
-      latest.current.onShapeCreated(id, model.closed ? 'closed' : 'open')
+      latest.current.onCreate(model)
     }
 
     const finishPen = (closed: boolean) => {
@@ -122,12 +115,6 @@ export function EmbroideryCanvas({ ref, hoopMm, tool, sides, reference, colors, 
       pen.dragging = false
       if (anchors.length >= (closed ? 3 : 2)) commit({ anchors, closed })
       else setPreview(null)
-    }
-
-    const cancelPen = () => {
-      pen.anchors = []
-      pen.dragging = false
-      setPreview(null)
     }
 
     const shapeModel = (t: Tool, a: Vec, b: Vec, square: boolean): PathModel | null => {
@@ -221,6 +208,31 @@ export function EmbroideryCanvas({ ref, hoopMm, tool, sides, reference, colors, 
       if (isControl(opt.target)) editor.move(opt.target)
     })
 
+    // 移動・拡大・回転の確定 → 変形を焼き込んでドキュメントへ報告 (1回 = Undo 1ステップ)
+    canvas.on('object:modified', (opt) => {
+      const t = opt.target
+      if (isControl(t)) {
+        editor.commit()
+        return
+      }
+      const multi = t instanceof ActiveSelection
+      const objs: ShapeObject[] = multi ? t.getObjects().filter(isShape) : isShape(t) ? [t] : []
+      if (!objs.length) return
+      // Fabric の変形処理が終わってから差し替える (ハンドラ内で remove すると
+      // discardActiveObject → object:modified が再発火して無限再帰になる)
+      queueMicrotask(() => {
+        if (multi) canvas.discardActiveObject() // 子に変形が書き戻される
+        const changes = objs.map((o) => {
+          const model = currentModel(o)
+          const next = replaceShape(canvas, o, model)
+          if (!multi) canvas.setActiveObject(next)
+          return { id: o.stichId, model }
+        })
+        canvas.requestRenderAll()
+        latest.current.onGeometry(changes)
+      })
+    })
+
     const onSelection = () => {
       const obj = canvas.getActiveObject()
       if (editor.target) latest.current.onSelect(editor.target.stichId)
@@ -233,9 +245,18 @@ export function EmbroideryCanvas({ ref, hoopMm, tool, sides, reference, colors, 
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e)) return
       const { tool } = latest.current
-      if (tool === 'pen') {
+      if (tool === 'pen' && pen.anchors.length) {
         if (e.key === 'Enter') finishPen(false)
-        if (e.key === 'Escape') cancelPen()
+        if (e.key === 'Escape') {
+          pen.anchors = []
+          setPreview(null)
+        }
+        // 描画途中の Ctrl+Z は直前の点だけ取り消す
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+          e.preventDefault()
+          pen.anchors.pop()
+          setPreview(pen.anchors.length ? { anchors: pen.anchors, closed: false } : null)
+        }
       } else if (editor.target) {
         if ((e.key === 'Delete' || e.key === 'Backspace') && editor.deleteActiveAnchor()) e.preventDefault()
         if (e.key === 'Escape' || e.key === 'Enter') editor.stop()
@@ -254,30 +275,73 @@ export function EmbroideryCanvas({ ref, hoopMm, tool, sides, reference, colors, 
     }
   }, [hoopMm.width, hoopMm.height])
 
-  // ツール切替: 描画中は図形を選択させない
+  // ドキュメント → キャンバス同期 (追加・削除・形状差し替え・スタイル・縫い順)
+  useEffect(() => {
+    const canvas = canvasRef.current
+    const editor = editorRef.current
+    if (!canvas || !editor) return
+    const interactive = tool === 'select'
+    const existing = new Map(canvas.getObjects().filter(isShape).map((o) => [o.stichId, o]))
+    const wanted = new Set(shapes.map((s) => s.id))
+    const active = canvas.getActiveObject()
+
+    const drop = (o: ShapeObject) => {
+      if (editor.target === o) editor.stop()
+      if (active === o) canvas.discardActiveObject()
+      canvas.remove(o)
+    }
+    for (const [id, o] of existing) if (!wanted.has(id)) drop(o)
+
+    for (const s of shapes) {
+      let o = existing.get(s.id)
+      // 形状が変わった (Undo など) ものは作り直す。キャンバス起点の変更は参照が一致するので何もしない
+      if (o && o.stichModel !== s.model) {
+        drop(o)
+        o = undefined
+      }
+      if (!o) {
+        o = createShape(s.id, s.model, s.color)
+        canvas.add(o)
+      }
+      o.set({ ...shapeStyle(s.model.closed, s.color), visible: s.visible })
+      if (editor.target !== o) o.set({ selectable: interactive && s.visible, evented: interactive && s.visible })
+      if (!s.visible && canvas.getActiveObject() === o) canvas.discardActiveObject()
+      canvas.bringObjectToFront(o)
+    }
+    if (stitchLayer.current) canvas.bringObjectToFront(stitchLayer.current)
+    editor.raise()
+    canvas.requestRenderAll()
+  }, [shapes, tool])
+
+  // ツール切替
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
     const drawing = tool !== 'select'
-    if (drawing) editorRef.current?.stop()
+    if (drawing) {
+      editorRef.current?.stop()
+      canvas.discardActiveObject()
+    }
     canvas.selection = !drawing
     canvas.defaultCursor = drawing ? 'crosshair' : 'default'
-    canvas.getObjects().forEach((o) => {
-      if (isShape(o)) o.set({ selectable: !drawing, evented: !drawing })
-    })
-    if (drawing) canvas.discardActiveObject()
     canvas.requestRenderAll()
   }, [tool])
 
-  // 糸色の反映
+  // 外部 (縫い順パネル等) からの選択を反映
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas) return
-    canvas.getObjects().forEach((o) => {
-      if (isShape(o) && colors[o.stichId]) o.set(shapeStyle(o.stichModel.closed, colors[o.stichId]))
-    })
+    const editor = editorRef.current
+    if (!canvas || !editor) return
+    if (editor.target && editor.target.stichId !== selectedId) editor.stop()
+    if (editor.target) return
+    const active = canvas.getActiveObject()
+    const current = isShape(active) ? active.stichId : null
+    if (current === selectedId) return
+    const obj = canvas.getObjects().find((o) => isShape(o) && o.stichId === selectedId)
+    if (obj && obj.visible && obj.selectable) canvas.setActiveObject(obj)
+    else canvas.discardActiveObject()
     canvas.requestRenderAll()
-  }, [colors])
+  }, [selectedId, shapes])
 
   // 2.1 下絵: 不透明度・ロック・フィルター
   useEffect(() => {
@@ -314,22 +378,6 @@ export function EmbroideryCanvas({ ref, hoopMm, tool, sides, reference, colors, 
       canvas.sendObjectToBack(img)
       canvas.requestRenderAll()
     },
-    removeShape(id) {
-      const canvas = canvasRef.current
-      if (!canvas) return
-      if (editorRef.current?.target?.stichId === id) editorRef.current.stop()
-      canvas.getObjects().filter((o) => isShape(o) && o.stichId === id).forEach((o) => canvas.remove(o))
-      canvas.discardActiveObject()
-      canvas.requestRenderAll()
-    },
-    getGeometry() {
-      const out: Record<string, Point[]> = {}
-      canvasRef.current?.getObjects().forEach((o) => {
-        if (!isShape(o)) return
-        out[o.stichId] = flatten(currentModel(o), FLATTEN_STEP_MM * PX_PER_MM).map((v) => [v.x / PX_PER_MM, v.y / PX_PER_MM])
-      })
-      return out
-    },
     showStitches(blocks) {
       const canvas = canvasRef.current
       if (!canvas) return
@@ -347,6 +395,7 @@ export function EmbroideryCanvas({ ref, hoopMm, tool, sides, reference, colors, 
       stitchLayer.current = group
       canvas.add(group)
       canvas.bringObjectToFront(group)
+      editorRef.current?.raise()
       canvas.requestRenderAll()
     },
     clearStitches() {
@@ -357,6 +406,7 @@ export function EmbroideryCanvas({ ref, hoopMm, tool, sides, reference, colors, 
         canvas.requestRenderAll()
       }
     },
+    isEditingNodes: () => !!editorRef.current?.target,
   }))
 
   return <div ref={hostRef} className="inline-block shadow-md" />

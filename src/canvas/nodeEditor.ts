@@ -1,7 +1,7 @@
 // ベジェ曲線の制御点操作 (アンカー移動・ハンドル操作・角/スムーズ切替・アンカー削除)
 import { Canvas, Circle, FabricObject, Line } from 'fabric'
 import { toggleSmooth, type Anchor, type PathModel, type Vec } from './pathModel'
-import { currentModel, replaceShape, type ShapeObject } from './shapes'
+import { replaceShape, type ShapeObject } from './shapes'
 
 type Role = 'anchor' | 'hin' | 'hout'
 type Control = Circle & { stichCtl: { i: number; role: Role } }
@@ -19,21 +19,33 @@ export class NodeEditor {
   private controls: Control[] = []
   private lines: HandleLine[] = []
   private canvas: Canvas
-  private onTargetChange: (obj: ShapeObject) => void
+  /** 編集操作が1つ確定したとき (ドラッグ終了・角/スムーズ切替・削除) に呼ばれる */
+  private onCommit: (id: string, model: PathModel) => void
 
-  constructor(canvas: Canvas, onTargetChange: (obj: ShapeObject) => void) {
+  constructor(canvas: Canvas, onCommit: (id: string, model: PathModel) => void) {
     this.canvas = canvas
-    this.onTargetChange = onTargetChange
+    this.onCommit = onCommit
   }
 
+  /** obj は変形が焼き込まれた (stichBase = 現在行列) 状態であること */
   start(obj: ShapeObject) {
     this.stop()
-    this.model = currentModel(obj)
+    this.model = obj.stichModel
     this.canvas.discardActiveObject()
     this.canvas.selection = false
     this.target = obj
-    this.rebuild()
+    obj.set({ selectable: false, evented: false })
     this.drawControls()
+  }
+
+  /** コントロールのドラッグ終了時に呼ぶ */
+  commit() {
+    if (this.target) this.onCommit(this.target.stichId, this.model)
+  }
+
+  /** コントロールを最前面へ */
+  raise() {
+    ;[...this.lines, ...this.controls].forEach((o) => this.canvas.bringObjectToFront(o))
   }
 
   stop() {
@@ -41,7 +53,7 @@ export class NodeEditor {
     this.canvas.remove(...this.controls, ...this.lines)
     this.controls = []
     this.lines = []
-    this.target.set({ selectable: true, evented: true })
+    if (this.canvas.getObjects().includes(this.target)) this.target.set({ selectable: true, evented: true })
     this.target = null
     this.canvas.selection = true
     this.canvas.requestRenderAll()
@@ -78,6 +90,7 @@ export class NodeEditor {
     this.model = toggleSmooth(this.model, ctl.stichCtl.i)
     this.rebuild()
     this.drawControls()
+    this.commit()
   }
 
   /** アクティブなアンカーを削除。最小頂点数を下回る場合は何もしない */
@@ -90,6 +103,7 @@ export class NodeEditor {
     this.canvas.discardActiveObject()
     this.rebuild()
     this.drawControls()
+    this.commit()
     return true
   }
 
@@ -97,9 +111,7 @@ export class NodeEditor {
     if (!this.target) return
     this.target = replaceShape(this.canvas, this.target, this.model)
     this.target.set({ selectable: false, evented: false })
-    this.onTargetChange(this.target)
-    // コントロールは常に最前面
-    ;[...this.lines, ...this.controls].forEach((o) => this.canvas.bringObjectToFront(o))
+    this.raise()
     this.canvas.requestRenderAll()
   }
 
