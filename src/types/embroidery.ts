@@ -1,10 +1,12 @@
 // バックエンドとの共有データ構造 (仕様書 2.3 の JSON payload 準拠)
 // 座標の単位はすべて mm、原点はフープ左上。
 
-export type StitchType = 'fill_tatami' | 'fill_satin' | 'running' | 'triple_running'
+export type StitchType = 'fill_tatami' | 'fill_satin' | 'satin_line' | 'running' | 'triple_running'
 
-export const CLOSED_TYPES: StitchType[] = ['fill_tatami', 'fill_satin']
-export const OPEN_TYPES: StitchType[] = ['running', 'triple_running']
+export const FILL_TYPES: StitchType[] = ['fill_tatami', 'fill_satin']
+/** 閉パスは塗りのほか、輪郭だけを縫うライン系も選べる */
+export const CLOSED_TYPES: StitchType[] = ['fill_tatami', 'fill_satin', 'satin_line', 'running', 'triple_running']
+export const OPEN_TYPES: StitchType[] = ['running', 'triple_running', 'satin_line']
 
 export type Point = [number, number]
 
@@ -22,11 +24,17 @@ export interface StitchPath {
   pull_compensation: number
   /** 針目長さ (mm)。サテンでは分割する最大針目長 */
   stitch_length: number
-  /** 下縫い (fill 系のみ) */
+  /** サテン (ライン) の幅 (mm) */
+  satin_width: number
+  /** パスが閉じているか */
+  closed: boolean
+  /** 下縫い (fill 系・サテンライン) */
   underlay: Underlay
   /** 糸色 (#rrggbb) */
   color: string
   coordinates: Point[]
+  /** 穴 (fill 系のみ) */
+  holes: Point[][]
 }
 
 export interface GenerateRequest {
@@ -37,6 +45,33 @@ export interface StitchBlock {
   id: string
   color: string
   points: Point[]
+}
+
+export interface AutoPunchOptions {
+  colors: number
+  min_area_mm2: number
+  simplify_mm: number
+  drop_background: boolean
+  outline: boolean
+  outline_width_mm: number
+  outline_color: 'same' | 'dark'
+}
+
+export interface AutoPunchShape {
+  type: StitchType
+  color: string
+  angle: number
+  closed: boolean
+  satin_width: number
+  /** 元画像のピクセル座標 */
+  coordinates: Point[]
+  holes: Point[][]
+}
+
+export interface AutoPunchResponse {
+  image_width: number
+  image_height: number
+  shapes: AutoPunchShape[]
 }
 
 export interface GenerateResponse {

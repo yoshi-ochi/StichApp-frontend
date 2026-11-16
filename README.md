@@ -32,6 +32,7 @@ npm run dev            # http://localhost:5173
 | `src/App.tsx` | 画面レイアウト・ステッチ属性パネル・キーボード操作 |
 | `src/document.ts` | 編集中デザインのデータ（配列の並び = 縫い順）。Undo/Redo の単位 |
 | `src/hooks/useHistory.ts` | Undo/Redo 履歴（数値入力の連続変更は1秒以内なら1ステップに統合） |
+| `src/components/AutoPunchPanel.tsx` | オートパンチ（下絵 → 色領域の図形。下絵の配置に合わせて配置） |
 | `src/components/SewingOrderPanel.tsx` | 縫い順リスト（ドラッグ/↑↓で並べ替え、非表示 = 縫わない） |
 
 ## 操作

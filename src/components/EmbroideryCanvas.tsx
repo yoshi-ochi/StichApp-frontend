@@ -1,10 +1,10 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react'
-import { ActiveSelection, Canvas, FabricImage, Group, Path, Polyline, Rect, filters, type TPointerEventInfo } from 'fabric'
-import type { StitchBlock } from '../types/embroidery'
+import { ActiveSelection, Canvas, FabricImage, Group, Path, Point as FPoint, Polyline, Rect, filters, util, type TPointerEventInfo } from 'fabric'
+import type { Point, StitchBlock } from '../types/embroidery'
 import { ellipseModel, polygonModel, rectModel, toSvgPath, type Anchor, type PathModel, type Vec } from '../canvas/pathModel'
 import { createShape, currentModel, isShape, replaceShape, shapeStyle, type ShapeObject } from '../canvas/shapes'
 import { NodeEditor, isControl } from '../canvas/nodeEditor'
-import { PX_PER_MM, type ShapeDoc } from '../document'
+import { PX_PER_MM, isFilled, type ShapeDoc } from '../document'
 
 export type Tool = 'select' | 'pen' | 'rect' | 'ellipse' | 'star' | 'polygon'
 const SHAPE_TOOLS: Tool[] = ['rect', 'ellipse', 'star', 'polygon']
@@ -27,6 +27,10 @@ export interface CanvasHandle {
   clearStitches: () => void
   /** ノード編集中か (Delete キーの扱いを分けるため) */
   isEditingNodes: () => boolean
+  /** 読み込み済みの下絵 (元ファイルと、元画像 1px あたりの mm) */
+  getReference: () => { file: File; mmPerPx: number } | null
+  /** 元画像のピクセル座標 → キャンバス (シーン) 座標。下絵の位置・拡大・回転を反映 */
+  referenceToScene: (pts: Point[]) => Vec[]
 }
 
 interface Props {
@@ -58,6 +62,7 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
   const canvasRef = useRef<Canvas | null>(null)
   const editorRef = useRef<NodeEditor | null>(null)
   const refImage = useRef<FabricImage | null>(null)
+  const refFile = useRef<File | null>(null)
   const stitchLayer = useRef<Group | null>(null)
   // イベントハンドラから最新の props を参照するための ref
   const latest = useRef({ tool, sides, onCreate, onGeometry, onSelect })
@@ -303,7 +308,7 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
         o = createShape(s.id, s.model, s.color)
         canvas.add(o)
       }
-      o.set({ ...shapeStyle(s.model.closed, s.color), visible: s.visible })
+      o.set({ ...shapeStyle(isFilled(s), s.color), visible: s.visible })
       if (editor.target !== o) o.set({ selectable: interactive && s.visible, evented: interactive && s.visible })
       if (!s.visible && canvas.getActiveObject() === o) canvas.discardActiveObject()
       canvas.bringObjectToFront(o)
@@ -374,6 +379,7 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
         selectable: !reference.locked, evented: !reference.locked,
       })
       refImage.current = img
+      refFile.current = file
       canvas.add(img)
       canvas.sendObjectToBack(img)
       canvas.requestRenderAll()
@@ -407,6 +413,21 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
       }
     },
     isEditingNodes: () => !!editorRef.current?.target,
+    getReference() {
+      const img = refImage.current
+      if (!img || !refFile.current) return null
+      return { file: refFile.current, mmPerPx: Math.sqrt(Math.abs(img.scaleX * img.scaleY)) / PX_PER_MM }
+    },
+    referenceToScene(pts) {
+      const img = refImage.current
+      if (!img) return []
+      // FabricImage のローカル座標は中心原点
+      const m = img.calcTransformMatrix()
+      return pts.map(([x, y]) => {
+        const t = util.transformPoint(new FPoint(x - img.width / 2, y - img.height / 2), m)
+        return { x: t.x, y: t.y }
+      })
+    },
   }))
 
   return <div ref={hostRef} className="inline-block shadow-md" />

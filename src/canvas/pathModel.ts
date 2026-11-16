@@ -16,6 +16,8 @@ export interface Anchor extends Vec {
 export interface PathModel {
   anchors: Anchor[]
   closed: boolean
+  /** 穴 (閉パスのみ・角のみの折れ線)。ノード編集の対象外 */
+  holes?: Vec[][]
 }
 
 const KAPPA = 0.5522847498 // 円を4本の3次ベジェで近似する係数
@@ -36,7 +38,11 @@ export function toSvgPath(m: PathModel): string {
   for (const [a, b] of segments(m)) {
     d += a.hout || b.hin ? ` C ${fmt(a.hout ?? a)} ${fmt(b.hin ?? b)} ${fmt(b)}` : ` L ${fmt(b)}`
   }
-  return m.closed ? `${d} Z` : d
+  d = m.closed ? `${d} Z` : d
+  for (const h of m.holes ?? []) {
+    if (h.length >= 3) d += ` M ${h.map(fmt).join(' L ')} Z`
+  }
+  return d
 }
 
 function cubic(p0: Vec, p1: Vec, p2: Vec, p3: Vec, t: number): Vec {
@@ -68,6 +74,7 @@ export function flatten(m: PathModel, step: number): Vec[] {
 export function mapModel(m: PathModel, f: (v: Vec) => Vec): PathModel {
   return {
     closed: m.closed,
+    ...(m.holes?.length ? { holes: m.holes.map((h) => h.map(f)) } : {}),
     anchors: m.anchors.map((a) => ({
       ...f(a),
       ...(a.hin ? { hin: f(a.hin) } : {}),

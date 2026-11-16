@@ -14,17 +14,18 @@ export function isShape(o: FabricObject | undefined | null): o is ShapeObject {
   return !!o && 'stichId' in o
 }
 
-export function shapeStyle(closed: boolean, color: string) {
+/** filled = 塗り系の縫い種か (輪郭だけ縫う閉パスは塗らない) */
+export function shapeStyle(filled: boolean, color: string) {
   return {
     stroke: color,
-    strokeWidth: closed ? 1.5 : 2,
+    strokeWidth: filled ? 1.5 : 2,
     strokeUniform: true,
-    fill: closed ? `${color}33` : 'transparent',
+    fill: filled ? `${color}33` : 'transparent',
   }
 }
 
 export function createShape(id: string, model: PathModel, color: string): ShapeObject {
-  const p = new Path(toSvgPath(model), { ...shapeStyle(model.closed, color), objectCaching: false }) as ShapeObject
+  const p = new Path(toSvgPath(model), { ...shapeStyle(model.closed, color), fillRule: 'evenodd', objectCaching: false }) as ShapeObject
   p.stichId = id
   p.stichModel = model
   p.stichBase = p.calcTransformMatrix()
@@ -43,7 +44,7 @@ export function currentModel(obj: ShapeObject): PathModel {
 /** obj を model から作り直し、同じ重なり順に差し替える */
 export function replaceShape(canvas: { getObjects(): FabricObject[]; remove(...o: FabricObject[]): unknown; insertAt(i: number, ...o: FabricObject[]): unknown }, obj: ShapeObject, model: PathModel): ShapeObject {
   const next = createShape(obj.stichId, model, obj.stroke as string)
-  next.set({ selectable: obj.selectable, evented: obj.evented })
+  next.set({ selectable: obj.selectable, evented: obj.evented, fill: obj.fill, strokeWidth: obj.strokeWidth })
   const idx = canvas.getObjects().indexOf(obj)
   canvas.remove(obj)
   canvas.insertAt(Math.max(0, idx), next)

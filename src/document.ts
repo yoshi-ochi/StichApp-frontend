@@ -1,14 +1,15 @@
 // 編集中のデザイン (ドキュメント)。Undo/Redo の単位であり、キャンバスはこれを描画するだけ。
 import type { PathModel } from './canvas/pathModel'
 import { flatten } from './canvas/pathModel'
-import type { Point, StitchPath, StitchType } from './types/embroidery'
+import { FILL_TYPES, type Point, type StitchPath, type StitchType } from './types/embroidery'
 
 /** 1mm あたりのピクセル数 (表示倍率)。PathModel はこの倍率のシーン座標で持つ */
 export const PX_PER_MM = 5
 /** 曲線を折れ線化するときの分割長 (mm) */
 const FLATTEN_STEP_MM = 0.5
 
-export type ShapeMeta = Omit<StitchPath, 'coordinates'>
+/** 縫製属性。形状 (座標・穴・開閉) は model 側に持つ */
+export type ShapeMeta = Omit<StitchPath, 'coordinates' | 'holes' | 'closed'>
 
 export interface ShapeDoc extends ShapeMeta {
   model: PathModel
@@ -23,6 +24,7 @@ export type DesignDoc = ShapeDoc[]
 export const DEFAULT_LENGTH: Record<StitchType, number> = {
   fill_tatami: 4.0,
   fill_satin: 7.0,
+  satin_line: 2.5,
   running: 2.5,
   triple_running: 2.5,
 }
@@ -36,6 +38,7 @@ export function newShape(model: PathModel): ShapeDoc {
     density: 0.4,
     pull_compensation: 0.3,
     stitch_length: closed ? DEFAULT_LENGTH.fill_tatami : DEFAULT_LENGTH.running,
+    satin_width: 1.5,
     underlay: 'edge_fill',
     color: '#1e3a8a',
     model,
@@ -43,10 +46,16 @@ export function newShape(model: PathModel): ShapeDoc {
   }
 }
 
+const toMm = (v: { x: number; y: number }): Point => [v.x / PX_PER_MM, v.y / PX_PER_MM]
+
 export function toStitchPath({ model, visible: _v, ...meta }: ShapeDoc): StitchPath {
-  const coordinates: Point[] = flatten(model, FLATTEN_STEP_MM * PX_PER_MM).map((v) => [v.x / PX_PER_MM, v.y / PX_PER_MM])
-  return { ...meta, coordinates }
+  const coordinates = flatten(model, FLATTEN_STEP_MM * PX_PER_MM).map(toMm)
+  const holes = FILL_TYPES.includes(meta.type) ? (model.holes ?? []).map((h) => h.map(toMm)) : []
+  return { ...meta, closed: model.closed, coordinates, holes }
 }
+
+/** 塗り表示するか (閉パス かつ 塗り系の縫い種) */
+export const isFilled = (s: ShapeDoc) => s.model.closed && FILL_TYPES.includes(s.type)
 
 export function moveItem<T>(arr: T[], from: number, to: number): T[] {
   if (from === to || from < 0 || to < 0 || from >= arr.length || to >= arr.length) return arr

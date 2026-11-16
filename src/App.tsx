@@ -7,12 +7,21 @@ import {
   type Tool,
 } from './components/EmbroideryCanvas'
 import { SewingOrderPanel } from './components/SewingOrderPanel'
+import { AutoPunchPanel } from './components/AutoPunchPanel'
 import { TYPE_LABEL } from './labels'
 import { api } from './api/client'
 import { useHistory } from './hooks/useHistory'
 import { DEFAULT_LENGTH, moveItem, newShape, toStitchPath, type DesignDoc, type ShapeMeta } from './document'
 import type { PathModel } from './canvas/pathModel'
-import { CLOSED_TYPES, OPEN_TYPES, type GenerateResponse, type StitchType, type Underlay } from './types/embroidery'
+import {
+  CLOSED_TYPES,
+  FILL_TYPES,
+  OPEN_TYPES,
+  type AutoPunchOptions,
+  type GenerateResponse,
+  type StitchType,
+  type Underlay,
+} from './types/embroidery'
 
 const HOOP = { width: 100, height: 100 } // mm (ブラザー 10x10 枠)
 
@@ -51,6 +60,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [backend, setBackend] = useState<'checking' | 'ok' | 'down'>('checking')
+  const [hasReference, setHasReference] = useState(false)
+  const [punch, setPunch] = useState<{ busy: boolean; error: string | null; count: number | null }>({ busy: false, error: null, count: null })
 
   useEffect(() => {
     api.health().then(() => setBackend('ok'), () => setBackend('down'))
@@ -59,7 +70,9 @@ export default function App() {
   // Undo などで選択中の図形が消えた場合は未選択として扱う
   const selected = shapes.find((s) => s.id === rawSelectedId) ?? null
   const selectedId = selected?.id ?? null
-  const isClosed = selected ? CLOSED_TYPES.includes(selected.type) : false
+  const isClosed = selected?.model.closed ?? false
+  const isFill = selected ? FILL_TYPES.includes(selected.type) : false
+  const isSatinLine = selected?.type === 'satin_line'
 
   // ---- ドキュメント操作 (すべて履歴に積む) ----
   const update = (patch: Partial<ShapeMeta>) => {
@@ -112,6 +125,38 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [undo, redo, remove, selectedId])
 
+  // 2.4 オートパンチ: 結果を下絵の配置に合わせて図形化し、1ステップで追加
+  const runAutoPunch = async (opt: AutoPunchOptions) => {
+    const ref = canvas.current?.getReference()
+    if (!ref) return
+    setPunch({ busy: true, error: null, count: null })
+    try {
+      const res = await api.autopunch(ref.file, ref.mmPerPx, opt)
+      const toScene = (pts: [number, number][]) => canvas.current?.referenceToScene(pts) ?? []
+      const added = res.shapes.map((p) => {
+        const base = newShape({
+          closed: p.closed,
+          anchors: toScene(p.coordinates),
+          ...(p.holes.length ? { holes: p.holes.map(toScene) } : {}),
+        })
+        return {
+          ...base,
+          type: p.type,
+          color: p.color,
+          angle: p.angle,
+          satin_width: p.satin_width,
+          stitch_length: DEFAULT_LENGTH[p.type],
+          underlay: p.type === 'satin_line' ? ('edge' as const) : base.underlay,
+        }
+      })
+      commit((doc) => [...doc, ...added])
+      setTool('select')
+      setPunch({ busy: false, error: null, count: added.length })
+    } catch (e) {
+      setPunch({ busy: false, error: e instanceof Error ? e.message : String(e), count: null })
+    }
+  }
+
   const generate = async () => {
     const paths = shapes.filter((s) => s.visible).map(toStitchPath)
     setBusy(true)
@@ -163,7 +208,7 @@ export default function App() {
             className="w-full text-xs"
             onChange={(e) => {
               const f = e.target.files?.[0]
-              if (f) void canvas.current?.loadReference(f)
+              if (f) void canvas.current?.loadReference(f).then(() => setHasReference(true))
             }}
           />
           <label className="block">
@@ -177,6 +222,8 @@ export default function App() {
               {label}
             </label>
           ))}
+          <hr />
+          <AutoPunchPanel hasReference={hasReference} busy={punch.busy} error={punch.error} lastCount={punch.count} onRun={runAutoPunch} />
           <hr />
           <SewingOrderPanel
             shapes={shapes}
@@ -223,21 +270,26 @@ export default function App() {
                   {(isClosed ? CLOSED_TYPES : OPEN_TYPES).map((t) => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}
                 </select>
               </label>
-              {isClosed && (
+              {isFill && <NumField label="角度 (°)" value={selected.angle} step={5} onChange={(v) => update({ angle: v })} />}
+              {isSatinLine && <NumField label="サテン幅 (mm)" value={selected.satin_width} step={0.1} onChange={(v) => update({ satin_width: v })} />}
+              {(isFill || isSatinLine) && (
                 <>
-                  <NumField label="角度 (°)" value={selected.angle} step={5} onChange={(v) => update({ angle: v })} />
-                  <NumField label="密度 / 行間隔 (mm)" value={selected.density} step={0.05} onChange={(v) => update({ density: v })} />
+                  <NumField label={isSatinLine ? '密度 / 針目間隔 (mm)' : '密度 / 行間隔 (mm)'} value={selected.density} step={0.05} onChange={(v) => update({ density: v })} />
                   <NumField label="プルコンペンセーション (mm)" value={selected.pull_compensation} step={0.05} onChange={(v) => update({ pull_compensation: v })} />
                   <label className="block">
                     下縫い
                     <select className="mt-1 w-full rounded border p-1" value={selected.underlay}
                       onChange={(e) => update({ underlay: e.target.value as Underlay })}>
-                      {(Object.keys(UNDERLAY_LABEL) as Underlay[]).map((u) => <option key={u} value={u}>{UNDERLAY_LABEL[u]}</option>)}
+                      {(isSatinLine ? (['none', 'edge'] as Underlay[]) : (Object.keys(UNDERLAY_LABEL) as Underlay[])).map((u) => (
+                        <option key={u} value={u}>{isSatinLine && u === 'edge' ? '中心ラン' : UNDERLAY_LABEL[u]}</option>
+                      ))}
                     </select>
                   </label>
                 </>
               )}
-              <NumField label={selected.type === 'fill_satin' ? '最大針目長 / 分割 (mm)' : '針目の長さ (mm)'} value={selected.stitch_length} step={0.1} onChange={(v) => update({ stitch_length: v })} />
+              {!isSatinLine && (
+                <NumField label={selected.type === 'fill_satin' ? '最大針目長 / 分割 (mm)' : '針目の長さ (mm)'} value={selected.stitch_length} step={0.1} onChange={(v) => update({ stitch_length: v })} />
+              )}
               <label className="flex items-center gap-2">
                 糸色 <input type="color" value={selected.color} onChange={(e) => update({ color: e.target.value })} />
               </label>
