@@ -339,7 +339,9 @@ export default function App() {
   })
 
   // 文字入れ: 字形をフープ中央に配置し、1 ステップで追加
-  const insertLettering = ({ result, stitch, color, angle, satinWidth }: LetteringInsert) => {
+  const insertLettering = ({ result, stitch: choice, color, angle, satinWidth }: LetteringInsert) => {
+    // satin_auto = 線の流れに沿うサテン塗り
+    const stitch = choice === 'satin_auto' ? 'fill_satin' : choice
     const isFillStitch = stitch === 'fill_tatami' || stitch === 'fill_satin'
     const models = isFillStitch ? result.fills : result.outlines
     const pts = result.outlines.flatMap((m) => m.anchors)
@@ -357,6 +359,7 @@ export default function App() {
         color,
         angle,
         satin_width: satinWidth,
+        auto_angle: choice === 'satin_auto',
         stitch_length: DEFAULT_LENGTH[stitch],
         underlay: stitch === 'satin_line' ? ('edge' as const) : isFillStitch ? base.underlay : ('none' as const),
       }
@@ -595,7 +598,15 @@ export default function App() {
                 </select>
               </label>
               {isPhoto && selected.photo && <PhotoFields photo={selected.photo} onChange={updatePhoto} />}
-              {isFill && <NumField label="角度 (°)" value={selected.angle} step={5} onChange={(v) => update({ angle: v })} />}
+              {selected.type === 'fill_satin' && (
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={selected.auto_angle} onChange={(e) => update({ auto_angle: e.target.checked })} />
+                  線の流れに沿う (自動角度・文字向き)
+                </label>
+              )}
+              {isFill && !(selected.type === 'fill_satin' && selected.auto_angle) && (
+                <NumField label="角度 (°)" value={selected.angle} step={5} onChange={(v) => update({ angle: v })} />
+              )}
               {isSatinLine && <NumField label="サテン幅 (mm)" value={selected.satin_width} step={0.1} onChange={(v) => update({ satin_width: v })} />}
               {(isFill || isSatinLine) && (
                 <>

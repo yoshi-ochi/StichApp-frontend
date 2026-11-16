@@ -57,6 +57,7 @@ export function newShape(model: PathModel): ShapeDoc {
     pull_compensation: 0.3,
     stitch_length: closed ? DEFAULT_LENGTH.fill_tatami : DEFAULT_LENGTH.running,
     satin_width: 1.5,
+    auto_angle: false,
     underlay: 'edge_fill',
     color: '#1e3a8a',
     model,

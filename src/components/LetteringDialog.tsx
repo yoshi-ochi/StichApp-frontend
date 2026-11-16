@@ -16,7 +16,7 @@ declare global {
   }
 }
 
-export type LetteringStitch = 'fill_tatami' | 'fill_satin' | 'satin_line' | 'running' | 'triple_running'
+export type LetteringStitch = 'satin_auto' | 'fill_tatami' | 'fill_satin' | 'satin_line' | 'running' | 'triple_running'
 
 export interface LetteringInsert {
   result: LetteringResult
@@ -33,7 +33,8 @@ interface Props {
 }
 
 const STITCH_LABEL: Record<LetteringStitch, string> = {
-  fill_tatami: 'タタミ (大きな文字向き)',
+  satin_auto: 'サテン・線の流れに沿う (おすすめ)',
+  fill_tatami: 'タタミ (線が太い大きな文字向き)',
   fill_satin: 'サテン塗り (角度指定)',
   satin_line: '輪郭をサテン',
   running: '輪郭をランニング',
@@ -52,7 +53,7 @@ export function LetteringDialog({ hoopMm, onInsert, onClose }: Props) {
   const [collection, setCollection] = useState<Font[] | null>(null)
   const [text, setText] = useState('StichApp\n刺繍')
   const [opt, setOpt] = useState<LetteringOptions>({ sizeMm: 12, spacingMm: 0.5, lineHeight: 1.2, align: 'center' })
-  const [stitch, setStitch] = useState<LetteringStitch>('fill_tatami')
+  const [stitch, setStitch] = useState<LetteringStitch>('satin_auto')
   const [angle, setAngle] = useState(45)
   const [satinWidth, setSatinWidth] = useState(1.2)
   const [color, setColor] = useState('#1e3a8a')
@@ -127,7 +128,7 @@ export function LetteringDialog({ hoopMm, onInsert, onClose }: Props) {
   }, [localFonts, filter])
 
   const tooBig = layout && (layout.widthMm > hoopMm.width || layout.heightMm > hoopMm.height)
-  const isFill = stitch === 'fill_tatami' || stitch === 'fill_satin'
+  const isFill = stitch === 'fill_tatami' || stitch === 'fill_satin' || stitch === 'satin_auto'
   const previewModels: PathModel[] = layout ? (isFill ? layout.fills : layout.outlines) : []
   const vb = layout ? `-1 -1 ${Math.max(layout.widthMm, 1) + 2} ${opt.sizeMm * opt.lineHeight * text.split('\n').length + 2}` : '0 0 10 10'
 
@@ -222,7 +223,7 @@ export function LetteringDialog({ hoopMm, onInsert, onClose }: Props) {
               </select>
             </label>
             <div className="grid grid-cols-2 gap-2 text-xs">
-              {isFill && (
+              {isFill && stitch !== 'satin_auto' && (
                 <label>
                   角度 (°)
                   <input type="number" step={5} value={angle} className={field} onChange={(e) => setAngle(Number(e.target.value) || 0)} />

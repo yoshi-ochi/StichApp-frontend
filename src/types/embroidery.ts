@@ -46,6 +46,8 @@ export interface StitchPath {
   satin_width: number
   /** パスが閉じているか */
   closed: boolean
+  /** サテン塗りの向きを線の流れに合わせて自動で決める (文字向き) */
+  auto_angle: boolean
   /** 下縫い (fill 系・サテンライン) */
   underlay: Underlay
   /** 糸色 (#rrggbb) */
