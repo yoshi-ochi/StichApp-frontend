@@ -40,6 +40,8 @@ npm run dev            # http://localhost:5173
 | `src/components/PatchPanel.tsx` | ワッペン: 縁取りサテンの追加とカットライン (SVG / DXF) のプレビュー・書き出し |
 | `src/components/ExportPanel.tsx` | PES 書き出し（ダウンロード・糸替え表・警告） |
 | `src/components/Simulator.tsx` | 縫製シミュレーション（PES と同じ縫製プランを再生・色替え停止・布色・拡大） |
+| `src/components/LetteringDialog.tsx` | 文字入れ（PC のフォント / フォントファイル、サイズ・文字間・行送り・揃え、縫い方、プレビュー）。開いたときに読み込む |
+| `src/lettering/text.ts` | フォントの字形 → ベジェ図形（[fontkit](https://github.com/foliojs/fontkit) MIT、TTF/OTF/TTC/WOFF/WOFF2、カーニング、外形と穴の判定） |
 | `src/components/SewingOrderPanel.tsx` | 縫い順リスト（ドラッグ/↑↓で並べ替え、非表示 = 縫わない） |
 
 ## 操作
@@ -50,5 +52,6 @@ npm run dev            # http://localhost:5173
 | 四角 / 円 | ドラッグ（Shift で正方形 / 正円） |
 | 星 / 多角形 | 中心からドラッグ（頂点数はツールバーで指定） |
 | ファイル | Ctrl+S で保存（`.stich.json` をダウンロード）、Ctrl+O で開く。編集内容は自動保存され、次回起動時に復元できる |
+| 文字 | フォント (PC にインストール済みのもの: Chrome / Edge、またはフォントファイル) を選び、文字を入力して「デザインに追加」。字形は通常の図形として追加されるので、移動・ノード編集・縫い方の変更ができる |
 | 共通 | Ctrl+Z で元に戻す、Ctrl+Y か Ctrl+Shift+Z でやり直し、Delete で選択中の図形を削除 |
 | 選択 | 図形のダブルクリックでノード編集。アンカーをダブルクリックすると角とスムーズを切り替え、Delete で削除、Esc か空白クリックで終了 |
