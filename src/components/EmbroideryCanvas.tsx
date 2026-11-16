@@ -28,7 +28,7 @@ export interface CanvasHandle {
   /** ノード編集中か (Delete キーの扱いを分けるため) */
   isEditingNodes: () => boolean
   /** 読み込み済みの下絵 (元ファイルと、元画像 1px あたりの mm) */
-  getReference: () => { file: File; mmPerPx: number } | null
+  getReference: () => { file: File; mmPerPx: number; width: number; height: number } | null
   /** 元画像のピクセル座標 → キャンバス (シーン) 座標。下絵の位置・拡大・回転を反映 */
   referenceToScene: (pts: Point[]) => Vec[]
 }
@@ -49,6 +49,8 @@ interface Props {
 }
 
 const SNAP_PX = 8
+/** プレビューの糸の太さ (mm)。実際の 40 番糸 ≒ 0.3〜0.4mm */
+const THREAD_MM = 0.3
 const DRAG_PX = 3
 const PREVIEW_STYLE = { fill: 'transparent', stroke: '#2563eb', strokeWidth: 1.5, strokeDashArray: [4, 3], selectable: false, evented: false }
 
@@ -202,7 +204,7 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
         finishPen(false)
       } else if (tool === 'select') {
         if (isControl(opt.target)) editor.toggle(opt.target)
-        else if (isShape(opt.target)) {
+        else if (isShape(opt.target) && !opt.target.stichNoEdit) {
           editor.start(opt.target)
           latest.current.onSelect(opt.target.stichId)
         }
@@ -308,7 +310,8 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
         o = createShape(s.id, s.model, s.color)
         canvas.add(o)
       }
-      o.set({ ...shapeStyle(isFilled(s), s.color), visible: s.visible })
+      o.set({ ...shapeStyle(isFilled(s), s.color), visible: s.visible, strokeDashArray: s.type === 'photo' ? [8, 4] : null })
+      o.stichNoEdit = s.type === 'photo'
       if (editor.target !== o) o.set({ selectable: interactive && s.visible, evented: interactive && s.visible })
       if (!s.visible && canvas.getActiveObject() === o) canvas.discardActiveObject()
       canvas.bringObjectToFront(o)
@@ -394,7 +397,7 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
           (b) =>
             new Polyline(
               b.points.map(([x, y]) => ({ x: x * PX_PER_MM, y: y * PX_PER_MM })),
-              { fill: 'transparent', stroke: b.color, strokeWidth: 0.8, objectCaching: false },
+              { fill: 'transparent', stroke: b.color, strokeWidth: THREAD_MM * PX_PER_MM, strokeLineJoin: 'round', objectCaching: false },
             ),
         )
       const group = new Group(lines, { selectable: false, evented: false })
@@ -416,7 +419,12 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
     getReference() {
       const img = refImage.current
       if (!img || !refFile.current) return null
-      return { file: refFile.current, mmPerPx: Math.sqrt(Math.abs(img.scaleX * img.scaleY)) / PX_PER_MM }
+      return {
+        file: refFile.current,
+        mmPerPx: Math.sqrt(Math.abs(img.scaleX * img.scaleY)) / PX_PER_MM,
+        width: img.width,
+        height: img.height,
+      }
     },
     referenceToScene(pts) {
       const img = refImage.current

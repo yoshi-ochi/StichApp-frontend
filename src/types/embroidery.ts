@@ -1,7 +1,7 @@
 // バックエンドとの共有データ構造 (仕様書 2.3 の JSON payload 準拠)
 // 座標の単位はすべて mm、原点はフープ左上。
 
-export type StitchType = 'fill_tatami' | 'fill_satin' | 'satin_line' | 'running' | 'triple_running'
+export type StitchType = 'fill_tatami' | 'fill_satin' | 'satin_line' | 'running' | 'triple_running' | 'photo'
 
 export const FILL_TYPES: StitchType[] = ['fill_tatami', 'fill_satin']
 /** 閉パスは塗りのほか、輪郭だけを縫うライン系も選べる */
@@ -12,6 +12,24 @@ export type Point = [number, number]
 
 /** 下縫い。fill はタタミ=直交タタミ / サテン=ジグザグ */
 export type Underlay = 'none' | 'edge' | 'fill' | 'edge_fill'
+
+/** フォトステッチの設定 (画像本体は除く) */
+export interface PhotoOptions {
+  mode: 'mono' | 'color'
+  colors: number
+  /** 行間隔 (mm) */
+  spacing: number
+  /** 最も暗い所の針目間隔 (mm) */
+  min_step: number
+  /** 最も明るい所の針目間隔 (mm) */
+  max_step: number
+  /** >1 で暗部を強調 */
+  gamma: number
+  /** 濃色の布に淡色の糸で縫う */
+  invert: boolean
+  /** color: 背景色を縫わない / mono: ほぼ白の所を縫わない */
+  drop_background: boolean
+}
 
 export interface StitchPath {
   id: string
@@ -35,6 +53,8 @@ export interface StitchPath {
   coordinates: Point[]
   /** 穴 (fill 系のみ) */
   holes: Point[][]
+  /** フォトステッチ (coordinates は画像の [左上, 右上, 右下, 左下]) */
+  photo?: PhotoOptions & { image: string }
 }
 
 export interface GenerateRequest {

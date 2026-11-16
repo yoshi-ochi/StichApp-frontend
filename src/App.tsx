@@ -8,10 +8,21 @@ import {
 } from './components/EmbroideryCanvas'
 import { SewingOrderPanel } from './components/SewingOrderPanel'
 import { AutoPunchPanel } from './components/AutoPunchPanel'
+import { PhotoStitchPanel } from './components/PhotoStitchPanel'
 import { TYPE_LABEL } from './labels'
 import { api } from './api/client'
 import { useHistory } from './hooks/useHistory'
-import { DEFAULT_LENGTH, moveItem, newShape, toStitchPath, type DesignDoc, type ShapeMeta } from './document'
+import {
+  DEFAULT_LENGTH,
+  DEFAULT_PHOTO,
+  imageStore,
+  moveItem,
+  newShape,
+  readAsDataUrl,
+  toStitchPath,
+  type DesignDoc,
+  type ShapeMeta,
+} from './document'
 import type { PathModel } from './canvas/pathModel'
 import {
   CLOSED_TYPES,
@@ -19,6 +30,7 @@ import {
   OPEN_TYPES,
   type AutoPunchOptions,
   type GenerateResponse,
+  type PhotoOptions,
   type StitchType,
   type Underlay,
 } from './types/embroidery'
@@ -73,6 +85,7 @@ export default function App() {
   const isClosed = selected?.model.closed ?? false
   const isFill = selected ? FILL_TYPES.includes(selected.type) : false
   const isSatinLine = selected?.type === 'satin_line'
+  const isPhoto = selected?.type === 'photo'
 
   // ---- ドキュメント操作 (すべて履歴に積む) ----
   const update = (patch: Partial<ShapeMeta>) => {
@@ -157,11 +170,38 @@ export default function App() {
     }
   }
 
+  // 2.4 フォトステッチ: 下絵の四隅を枠にした図形を作る
+  const createPhoto = async (mode: PhotoOptions['mode'], colors: number) => {
+    const ref = canvas.current?.getReference()
+    if (!ref) return
+    const imageId = `img_${crypto.randomUUID().slice(0, 8)}`
+    imageStore.set(imageId, await readAsDataUrl(ref.file))
+    const { width: w, height: h } = ref
+    const corners = canvas.current?.referenceToScene([[0, 0], [w, 0], [w, h], [0, h]]) ?? []
+    const base = newShape({ closed: true, anchors: corners })
+    const shape = {
+      ...base,
+      type: 'photo' as const,
+      color: '#1f2937',
+      underlay: 'none' as const,
+      stitch_length: DEFAULT_LENGTH.photo,
+      photo: { ...DEFAULT_PHOTO, mode, colors, image_id: imageId },
+    }
+    commit((doc) => [...doc, shape])
+    setTool('select')
+    setSelectedId(shape.id)
+  }
+
+  const updatePhoto = (patch: Partial<PhotoOptions>) => {
+    if (!selected?.photo) return
+    update({ photo: { ...selected.photo, ...patch } })
+  }
+
   const generate = async () => {
-    const paths = shapes.filter((s) => s.visible).map(toStitchPath)
     setBusy(true)
     setError(null)
     try {
+      const paths = shapes.filter((s) => s.visible).map(toStitchPath)
       const res = await api.generateStitches({ paths })
       setResult(res)
       canvas.current?.showStitches(res.blocks)
@@ -225,6 +265,8 @@ export default function App() {
           <hr />
           <AutoPunchPanel hasReference={hasReference} busy={punch.busy} error={punch.error} lastCount={punch.count} onRun={runAutoPunch} />
           <hr />
+          <PhotoStitchPanel hasReference={hasReference} onCreate={(m, c) => void createPhoto(m, c)} />
+          <hr />
           <SewingOrderPanel
             shapes={shapes}
             selectedId={selectedId}
@@ -267,9 +309,12 @@ export default function App() {
                     const type = e.target.value as StitchType
                     update({ type, stitch_length: DEFAULT_LENGTH[type] })
                   }}>
-                  {(isClosed ? CLOSED_TYPES : OPEN_TYPES).map((t) => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}
+                  {(isPhoto ? (['photo'] as StitchType[]) : isClosed ? CLOSED_TYPES : OPEN_TYPES).map((t) => (
+                    <option key={t} value={t}>{TYPE_LABEL[t]}</option>
+                  ))}
                 </select>
               </label>
+              {isPhoto && selected.photo && <PhotoFields photo={selected.photo} onChange={updatePhoto} />}
               {isFill && <NumField label="角度 (°)" value={selected.angle} step={5} onChange={(v) => update({ angle: v })} />}
               {isSatinLine && <NumField label="サテン幅 (mm)" value={selected.satin_width} step={0.1} onChange={(v) => update({ satin_width: v })} />}
               {(isFill || isSatinLine) && (
@@ -287,12 +332,14 @@ export default function App() {
                   </label>
                 </>
               )}
-              {!isSatinLine && (
+              {!isSatinLine && !isPhoto && (
                 <NumField label={selected.type === 'fill_satin' ? '最大針目長 / 分割 (mm)' : '針目の長さ (mm)'} value={selected.stitch_length} step={0.1} onChange={(v) => update({ stitch_length: v })} />
               )}
+              {!(isPhoto && selected.photo?.mode === 'color') && (
               <label className="flex items-center gap-2">
                 糸色 <input type="color" value={selected.color} onChange={(e) => update({ color: e.target.value })} />
               </label>
+              )}
               <button className={btn} onClick={() => remove(selected.id)}>削除</button>
             </>
           )}
@@ -326,5 +373,43 @@ function NumField({ label, value, step, onChange }: { label: string; value: numb
       <input type="number" step={step} value={value} className="mt-1 w-full rounded border p-1"
         onChange={(e) => onChange(Number(e.target.value))} />
     </label>
+  )
+}
+
+function PhotoFields({ photo, onChange }: { photo: PhotoOptions; onChange: (p: Partial<PhotoOptions>) => void }) {
+  return (
+    <>
+      <label className="block">
+        モード
+        <select className="mt-1 w-full rounded border p-1" value={photo.mode}
+          onChange={(e) => onChange({ mode: e.target.value as PhotoOptions['mode'] })}>
+          <option value="mono">単色 (濃淡)</option>
+          <option value="color">カラー (多色)</option>
+        </select>
+      </label>
+      {photo.mode === 'color' && (
+        <NumField label="糸の色数" value={photo.colors} step={1} onChange={(v) => onChange({ colors: Math.min(8, Math.max(2, Math.round(v))) })} />
+      )}
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={photo.drop_background} onChange={(e) => onChange({ drop_background: e.target.checked })} />
+        {photo.mode === 'color' ? '背景色を縫わない' : '明るい部分は縫わない'}
+      </label>
+      <NumField label="行間隔 (mm)" value={photo.spacing} step={0.1} onChange={(v) => onChange({ spacing: v })} />
+      <div className="grid grid-cols-2 gap-2">
+        <NumField label="暗部の針目 (mm)" value={photo.min_step} step={0.1} onChange={(v) => onChange({ min_step: v })} />
+        <NumField label="明部の針目 (mm)" value={photo.max_step} step={0.1} onChange={(v) => onChange({ max_step: v })} />
+      </div>
+      <label className="block">
+        コントラスト (γ) {photo.gamma.toFixed(2)}
+        <input type="range" min={0.3} max={3} step={0.05} value={photo.gamma} className="w-full"
+          onChange={(e) => onChange({ gamma: Number(e.target.value) })} />
+      </label>
+      {photo.mode === 'mono' && (
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={photo.invert} onChange={(e) => onChange({ invert: e.target.checked })} />
+          反転 (濃色の布に淡色の糸)
+        </label>
+      )}
+    </>
   )
 }

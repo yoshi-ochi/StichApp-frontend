@@ -8,6 +8,8 @@ export type ShapeObject = Path & {
   stichModel: PathModel
   /** 生成時の変換行列。以後の移動・拡大・回転は現在行列との差分で求める */
   stichBase: TMat2D
+  /** ノード編集を禁止 (フォトステッチの枠など) */
+  stichNoEdit?: boolean
 }
 
 export function isShape(o: FabricObject | undefined | null): o is ShapeObject {

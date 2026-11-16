@@ -6,4 +6,5 @@ export const TYPE_LABEL: Record<StitchType, string> = {
   satin_line: 'サテン (ライン)',
   running: 'ランニング',
   triple_running: 'トリプルランニング',
+  photo: 'フォトステッチ',
 }
