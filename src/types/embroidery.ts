@@ -8,6 +8,9 @@ export const OPEN_TYPES: StitchType[] = ['running', 'triple_running']
 
 export type Point = [number, number]
 
+/** 下縫い。fill はタタミ=直交タタミ / サテン=ジグザグ */
+export type Underlay = 'none' | 'edge' | 'fill' | 'edge_fill'
+
 export interface StitchPath {
   id: string
   type: StitchType
@@ -17,8 +20,10 @@ export interface StitchPath {
   density: number
   /** プルコンペンセーション (mm) */
   pull_compensation: number
-  /** ランニングの針目長さ (mm) */
+  /** 針目長さ (mm)。サテンでは分割する最大針目長 */
   stitch_length: number
+  /** 下縫い (fill 系のみ) */
+  underlay: Underlay
   /** 糸色 (#rrggbb) */
   color: string
   coordinates: Point[]

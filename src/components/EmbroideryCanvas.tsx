@@ -1,23 +1,26 @@
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
-import {
-  Canvas,
-  FabricImage,
-  FabricObject,
-  Group,
-  Point as FPoint,
-  Polygon,
-  Polyline,
-  Rect,
-  filters,
-  util,
-  type TPointerEventInfo,
-} from 'fabric'
+import { Canvas, FabricImage, Group, Path, Polyline, Rect, filters, type TPointerEventInfo } from 'fabric'
 import type { Point, StitchBlock } from '../types/embroidery'
+import {
+  ellipseModel,
+  flatten,
+  polygonModel,
+  rectModel,
+  toSvgPath,
+  type Anchor,
+  type PathModel,
+  type Vec,
+} from '../canvas/pathModel'
+import { createShape, currentModel, isShape, shapeStyle } from '../canvas/shapes'
+import { NodeEditor, isControl } from '../canvas/nodeEditor'
 
 /** 1mm あたりのピクセル数 (表示倍率) */
 export const PX_PER_MM = 5
+/** 曲線を折れ線化するときの分割長 (mm) */
+const FLATTEN_STEP_MM = 0.5
 
-export type Tool = 'select' | 'closed' | 'open'
+export type Tool = 'select' | 'pen' | 'rect' | 'ellipse' | 'star' | 'polygon'
+export const SHAPE_TOOLS: Tool[] = ['rect', 'ellipse', 'star', 'polygon']
 
 export interface ReferenceOptions {
   opacity: number
@@ -29,7 +32,7 @@ export interface ReferenceOptions {
 export interface CanvasHandle {
   loadReference: (file: File) => Promise<void>
   removeShape: (id: string) => void
-  /** 全シェイプの現在座標 (mm) を返す */
+  /** 全シェイプの現在座標 (mm、曲線は折れ線化済み) を返す */
   getGeometry: () => Record<string, Point[]>
   showStitches: (blocks: StitchBlock[]) => void
   clearStitches: () => void
@@ -39,36 +42,34 @@ interface Props {
   ref: Ref<CanvasHandle>
   hoopMm: { width: number; height: number }
   tool: Tool
+  /** 星・多角形の頂点数 */
+  sides: number
   reference: ReferenceOptions
   colors: Record<string, string>
   onShapeCreated: (id: string, kind: 'closed' | 'open') => void
   onSelect: (id: string | null) => void
 }
 
-const SHAPE_ID = 'stichId'
 const SNAP_PX = 8
+const DRAG_PX = 3
+const PREVIEW_STYLE = { fill: 'transparent', stroke: '#2563eb', strokeWidth: 1.5, strokeDashArray: [4, 3], selectable: false, evented: false }
 
-type Tagged = FabricObject & { [SHAPE_ID]?: string }
-
-function absolutePoints(obj: Polygon | Polyline): Point[] {
-  const m = obj.calcTransformMatrix()
-  return obj.points.map((p) => {
-    const t = util.transformPoint(new FPoint(p.x - obj.pathOffset.x, p.y - obj.pathOffset.y), m)
-    return [t.x / PX_PER_MM, t.y / PX_PER_MM]
-  })
+const isTyping = (e: KeyboardEvent) => {
+  const t = e.target as HTMLElement | null
+  return !!t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')
 }
 
-export function EmbroideryCanvas({ ref, hoopMm, tool, reference, colors, onShapeCreated, onSelect }: Props) {
+export function EmbroideryCanvas({ ref, hoopMm, tool, sides, reference, colors, onShapeCreated, onSelect }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<Canvas | null>(null)
+  const editorRef = useRef<NodeEditor | null>(null)
   const refImage = useRef<FabricImage | null>(null)
   const stitchLayer = useRef<Group | null>(null)
-  const draft = useRef<{ points: FPoint[]; preview: Polyline | null }>({ points: [], preview: null })
   // イベントハンドラから最新の props を参照するための ref
-  const latest = useRef({ tool, colors, onShapeCreated, onSelect })
-  latest.current = { tool, colors, onShapeCreated, onSelect }
+  const latest = useRef({ tool, sides, colors, onShapeCreated, onSelect })
+  latest.current = { tool, sides, colors, onShapeCreated, onSelect }
 
-  // ① Fabric.js キャンバス初期化
+  // ① Fabric.js キャンバス初期化 + 描画ツール
   useEffect(() => {
     // StrictMode の二重実行で同じ要素を再初期化しないよう、毎回 <canvas> を新規作成する
     const wrapper = document.createElement('div')
@@ -82,6 +83,8 @@ export function EmbroideryCanvas({ ref, hoopMm, tool, reference, colors, onShape
       preserveObjectStacking: true,
     })
     canvasRef.current = canvas
+    const editor = new NodeEditor(canvas, () => {})
+    editorRef.current = editor
 
     // フープ枠 (操作不可)
     canvas.add(
@@ -93,89 +96,161 @@ export function EmbroideryCanvas({ ref, hoopMm, tool, reference, colors, onShape
       }),
     )
 
-    const updatePreview = (cursor?: FPoint) => {
-      const d = draft.current
-      if (d.preview) canvas.remove(d.preview)
-      const pts = cursor ? [...d.points, cursor] : d.points
-      d.preview = pts.length
-        ? new Polyline(pts, { fill: 'transparent', stroke: '#2563eb', strokeWidth: 1.5, selectable: false, evented: false })
-        : null
-      if (d.preview) canvas.add(d.preview)
+    // ---- 描画中の状態 ----
+    const pen = { anchors: [] as Anchor[], dragging: false }
+    let shapeStart: Vec | null = null
+    let preview: Path | null = null
+
+    const setPreview = (model: PathModel | null) => {
+      if (preview) canvas.remove(preview)
+      preview = model && model.anchors.length ? new Path(toSvgPath(model), PREVIEW_STYLE) : null
+      if (preview) canvas.add(preview)
       canvas.requestRenderAll()
     }
 
-    const finish = (kind: 'closed' | 'open') => {
-      const d = draft.current
-      const pts = d.points
-      if (d.preview) canvas.remove(d.preview)
-      d.points = []
-      d.preview = null
-      if ((kind === 'closed' && pts.length < 3) || (kind === 'open' && pts.length < 2)) {
-        canvas.requestRenderAll()
-        return
-      }
+    const commit = (model: PathModel) => {
+      setPreview(null)
       const id = `obj_${crypto.randomUUID().slice(0, 8)}`
-      const color = '#334155'
-      const shape: Tagged =
-        kind === 'closed'
-          ? new Polygon(pts, { fill: `${color}33`, stroke: color, strokeWidth: 1.5, objectCaching: false })
-          : new Polyline(pts, { fill: 'transparent', stroke: color, strokeWidth: 2, objectCaching: false })
-      shape[SHAPE_ID] = id
-      canvas.add(shape)
+      canvas.add(createShape(id, model, '#334155'))
       if (stitchLayer.current) canvas.bringObjectToFront(stitchLayer.current)
-      latest.current.onShapeCreated(id, kind)
-      canvas.requestRenderAll()
+      latest.current.onShapeCreated(id, model.closed ? 'closed' : 'open')
+    }
+
+    const finishPen = (closed: boolean) => {
+      const anchors = pen.anchors
+      pen.anchors = []
+      pen.dragging = false
+      if (anchors.length >= (closed ? 3 : 2)) commit({ anchors, closed })
+      else setPreview(null)
+    }
+
+    const cancelPen = () => {
+      pen.anchors = []
+      pen.dragging = false
+      setPreview(null)
+    }
+
+    const shapeModel = (t: Tool, a: Vec, b: Vec, square: boolean): PathModel | null => {
+      let dx = b.x - a.x, dy = b.y - a.y
+      if (Math.hypot(dx, dy) < DRAG_PX) return null
+      if (square) {
+        const m = Math.max(Math.abs(dx), Math.abs(dy))
+        dx = Math.sign(dx || 1) * m
+        dy = Math.sign(dy || 1) * m
+      }
+      const { sides } = latest.current
+      switch (t) {
+        case 'rect':
+          return rectModel(Math.min(a.x, a.x + dx), Math.min(a.y, a.y + dy), Math.max(a.x, a.x + dx), Math.max(a.y, a.y + dy))
+        case 'ellipse':
+          return ellipseModel(a.x + dx / 2, a.y + dy / 2, Math.abs(dx) / 2, Math.abs(dy) / 2)
+        case 'star':
+          return polygonModel(a.x, a.y, Math.hypot(dx, dy), sides, 0.45)
+        case 'polygon':
+          return polygonModel(a.x, a.y, Math.hypot(dx, dy), sides)
+        default:
+          return null
+      }
     }
 
     canvas.on('mouse:down', (opt: TPointerEventInfo) => {
       const { tool } = latest.current
-      if (tool === 'select') return
-      const p = opt.scenePoint
-      const d = draft.current
-      // 始点付近をクリックしたら領域を閉じる
-      if (tool === 'closed' && d.points.length >= 3 && p.distanceFrom(d.points[0]) < SNAP_PX) {
-        finish('closed')
+      const p = { x: opt.scenePoint.x, y: opt.scenePoint.y }
+      if (tool === 'select') {
+        // ノード編集中に何もない所をクリックしたら編集終了
+        if (editor.target && !opt.target) editor.stop()
         return
       }
-      d.points.push(p)
-      updatePreview()
+      if (tool === 'pen') {
+        const first = pen.anchors[0]
+        if (first && pen.anchors.length >= 3 && Math.hypot(p.x - first.x, p.y - first.y) < SNAP_PX) {
+          finishPen(true)
+          return
+        }
+        pen.anchors.push({ ...p })
+        pen.dragging = true
+        setPreview({ anchors: pen.anchors, closed: false })
+        return
+      }
+      shapeStart = p
     })
-    canvas.on('mouse:dblclick', () => {
-      const { tool } = latest.current
-      if (tool === 'select') return
-      // ダブルクリックの2回目の mouse:down で重複した点を除去
-      draft.current.points.pop()
-      finish(tool)
-    })
+
     canvas.on('mouse:move', (opt) => {
-      if (latest.current.tool !== 'select' && draft.current.points.length) updatePreview(opt.scenePoint)
+      const { tool } = latest.current
+      const p = { x: opt.scenePoint.x, y: opt.scenePoint.y }
+      if (tool === 'pen' && pen.anchors.length) {
+        const last = pen.anchors[pen.anchors.length - 1]
+        if (pen.dragging && Math.hypot(p.x - last.x, p.y - last.y) > DRAG_PX) {
+          // ドラッグでスムーズアンカー (左右対称のハンドル) を作る
+          last.hout = p
+          last.hin = { x: 2 * last.x - p.x, y: 2 * last.y - p.y }
+        }
+        setPreview({ anchors: pen.dragging ? pen.anchors : [...pen.anchors, p], closed: false })
+      } else if (shapeStart && SHAPE_TOOLS.includes(tool)) {
+        setPreview(shapeModel(tool, shapeStart, p, (opt.e as MouseEvent).shiftKey))
+      }
     })
+
+    canvas.on('mouse:up', (opt) => {
+      const { tool } = latest.current
+      pen.dragging = false
+      if (shapeStart && SHAPE_TOOLS.includes(tool)) {
+        const m = shapeModel(tool, shapeStart, opt.scenePoint, (opt.e as MouseEvent).shiftKey)
+        shapeStart = null
+        if (m) commit(m)
+        else setPreview(null)
+      }
+    })
+
+    canvas.on('mouse:dblclick', (opt) => {
+      const { tool } = latest.current
+      if (tool === 'pen') {
+        // ダブルクリックの2回目の mouse:down で追加された点を除去してオープンパスで確定
+        pen.anchors.pop()
+        finishPen(false)
+      } else if (tool === 'select') {
+        if (isControl(opt.target)) editor.toggle(opt.target)
+        else if (isShape(opt.target)) {
+          editor.start(opt.target)
+          latest.current.onSelect(opt.target.stichId)
+        }
+      }
+    })
+
+    canvas.on('object:moving', (opt) => {
+      if (isControl(opt.target)) editor.move(opt.target)
+    })
+
     const onSelection = () => {
-      const obj = canvas.getActiveObject() as Tagged | undefined
-      latest.current.onSelect(obj?.[SHAPE_ID] ?? null)
+      const obj = canvas.getActiveObject()
+      if (editor.target) latest.current.onSelect(editor.target.stichId)
+      else latest.current.onSelect(isShape(obj) ? obj.stichId : null)
     }
     canvas.on('selection:created', onSelection)
     canvas.on('selection:updated', onSelection)
     canvas.on('selection:cleared', onSelection)
 
     const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e)) return
       const { tool } = latest.current
-      if (tool === 'select') return
-      if (e.key === 'Enter') finish(tool)
-      if (e.key === 'Escape') {
-        draft.current.points = []
-        updatePreview()
+      if (tool === 'pen') {
+        if (e.key === 'Enter') finishPen(false)
+        if (e.key === 'Escape') cancelPen()
+      } else if (editor.target) {
+        if ((e.key === 'Delete' || e.key === 'Backspace') && editor.deleteActiveAnchor()) e.preventDefault()
+        if (e.key === 'Escape' || e.key === 'Enter') editor.stop()
       }
     }
     window.addEventListener('keydown', onKey)
 
     return () => {
       window.removeEventListener('keydown', onKey)
-      canvasRef.current = null
       wrapper.remove()
-      void canvas.dispose()
+      canvasRef.current = null
+      editorRef.current = null
       refImage.current = null
       stitchLayer.current = null
+      void canvas.dispose()
     }
   }, [hoopMm.width, hoopMm.height])
 
@@ -184,10 +259,11 @@ export function EmbroideryCanvas({ ref, hoopMm, tool, reference, colors, onShape
     const canvas = canvasRef.current
     if (!canvas) return
     const drawing = tool !== 'select'
+    if (drawing) editorRef.current?.stop()
     canvas.selection = !drawing
     canvas.defaultCursor = drawing ? 'crosshair' : 'default'
     canvas.getObjects().forEach((o) => {
-      if ((o as Tagged)[SHAPE_ID]) o.set({ selectable: !drawing, evented: !drawing })
+      if (isShape(o)) o.set({ selectable: !drawing, evented: !drawing })
     })
     if (drawing) canvas.discardActiveObject()
     canvas.requestRenderAll()
@@ -198,9 +274,7 @@ export function EmbroideryCanvas({ ref, hoopMm, tool, reference, colors, onShape
     const canvas = canvasRef.current
     if (!canvas) return
     canvas.getObjects().forEach((o) => {
-      const id = (o as Tagged)[SHAPE_ID]
-      if (!id || !colors[id]) return
-      o.set({ stroke: colors[id], fill: o instanceof Polygon ? `${colors[id]}33` : 'transparent' })
+      if (isShape(o) && colors[o.stichId]) o.set(shapeStyle(o.stichModel.closed, colors[o.stichId]))
     })
     canvas.requestRenderAll()
   }, [colors])
@@ -237,21 +311,22 @@ export function EmbroideryCanvas({ ref, hoopMm, tool, reference, colors, onShape
       })
       refImage.current = img
       canvas.add(img)
-      canvas.sendObjectToBack(img) // 最背面 (フープ枠より後ろでも可)
+      canvas.sendObjectToBack(img)
       canvas.requestRenderAll()
     },
     removeShape(id) {
       const canvas = canvasRef.current
       if (!canvas) return
-      canvas.getObjects().filter((o) => (o as Tagged)[SHAPE_ID] === id).forEach((o) => canvas.remove(o))
+      if (editorRef.current?.target?.stichId === id) editorRef.current.stop()
+      canvas.getObjects().filter((o) => isShape(o) && o.stichId === id).forEach((o) => canvas.remove(o))
       canvas.discardActiveObject()
       canvas.requestRenderAll()
     },
     getGeometry() {
       const out: Record<string, Point[]> = {}
       canvasRef.current?.getObjects().forEach((o) => {
-        const id = (o as Tagged)[SHAPE_ID]
-        if (id && (o instanceof Polygon || o instanceof Polyline)) out[id] = absolutePoints(o)
+        if (!isShape(o)) return
+        out[o.stichId] = flatten(currentModel(o), FLATTEN_STEP_MM * PX_PER_MM).map((v) => [v.x / PX_PER_MM, v.y / PX_PER_MM])
       })
       return out
     },

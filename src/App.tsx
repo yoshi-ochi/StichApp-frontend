@@ -7,6 +7,7 @@ import {
   type GenerateResponse,
   type StitchPath,
   type StitchType,
+  type Underlay,
 } from './types/embroidery'
 
 const HOOP = { width: 100, height: 100 } // mm (ブラザー 10x10 枠)
@@ -18,6 +19,30 @@ const TYPE_LABEL: Record<StitchType, string> = {
   triple_running: 'トリプルランニング',
 }
 
+const UNDERLAY_LABEL: Record<Underlay, string> = {
+  none: 'なし',
+  edge: '輪郭ラン',
+  fill: '充填 (タタミ=直交 / サテン=ジグザグ)',
+  edge_fill: '輪郭ラン + 充填',
+}
+
+const TOOLS: { id: Tool; label: string; hint: string }[] = [
+  { id: 'select', label: '選択', hint: 'ダブルクリックでノード編集 (アンカーのダブルクリックで角/スムーズ切替・Delete で削除・Esc で終了)' },
+  { id: 'pen', label: 'ペン', hint: 'クリックで角・ドラッグで曲線 / 始点クリックで領域・ダブルクリックか Enter でライン確定 / Esc で取消' },
+  { id: 'rect', label: '四角', hint: 'ドラッグで作成 (Shift で正方形)' },
+  { id: 'ellipse', label: '円', hint: 'ドラッグで作成 (Shift で正円)' },
+  { id: 'star', label: '星', hint: '中心からドラッグで作成' },
+  { id: 'polygon', label: '多角形', hint: '中心からドラッグで作成' },
+]
+
+/** 縫い種ごとの推奨針目長 (mm) */
+const DEFAULT_LENGTH: Record<StitchType, number> = {
+  fill_tatami: 4.0,
+  fill_satin: 7.0,
+  running: 2.5,
+  triple_running: 2.5,
+}
+
 type ShapeMeta = Omit<StitchPath, 'coordinates'>
 
 function defaults(id: string, kind: 'closed' | 'open'): ShapeMeta {
@@ -27,7 +52,8 @@ function defaults(id: string, kind: 'closed' | 'open'): ShapeMeta {
     angle: 45,
     density: 0.4,
     pull_compensation: 0.3,
-    stitch_length: kind === 'closed' ? 4.0 : 2.5,
+    stitch_length: kind === 'closed' ? DEFAULT_LENGTH.fill_tatami : DEFAULT_LENGTH.running,
+    underlay: 'edge_fill',
     color: '#1e3a8a',
   }
 }
@@ -38,6 +64,7 @@ const btnOn = 'rounded px-3 py-1.5 text-sm border border-blue-600 bg-blue-600 te
 export default function App() {
   const canvas = useRef<CanvasHandle>(null)
   const [tool, setTool] = useState<Tool>('select')
+  const [sides, setSides] = useState(5)
   const [reference, setReference] = useState<ReferenceOptions>({ opacity: 0.5, locked: true, grayscale: false, invert: false })
   const [shapes, setShapes] = useState<ShapeMeta[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -77,13 +104,17 @@ export default function App() {
     <div className="flex h-full flex-col bg-slate-50 text-slate-800">
       <header className="flex items-center gap-2 border-b bg-white px-4 py-2">
         <h1 className="mr-4 font-semibold">StichApp</h1>
-        <button className={tool === 'select' ? btnOn : btn} onClick={() => setTool('select')}>選択</button>
-        <button className={tool === 'closed' ? btnOn : btn} onClick={() => setTool('closed')}>領域 (クローズド)</button>
-        <button className={tool === 'open' ? btnOn : btn} onClick={() => setTool('open')}>ライン (オープン)</button>
-        <span className="ml-2 text-xs text-slate-500">
-          {tool === 'closed' && 'クリックで頂点追加 / 始点クリック・ダブルクリック・Enter で確定 / Esc で取消'}
-          {tool === 'open' && 'クリックで頂点追加 / ダブルクリック・Enter で確定 / Esc で取消'}
-        </span>
+        {TOOLS.map((t) => (
+          <button key={t.id} className={tool === t.id ? btnOn : btn} onClick={() => setTool(t.id)}>{t.label}</button>
+        ))}
+        {(tool === 'star' || tool === 'polygon') && (
+          <label className="ml-1 text-xs">
+            頂点数
+            <input type="number" min={3} max={24} value={sides} className="ml-1 w-14 rounded border p-1"
+              onChange={(e) => setSides(Math.min(24, Math.max(3, Number(e.target.value) || 3)))} />
+          </label>
+        )}
+        <span className="ml-2 truncate text-xs text-slate-500">{TOOLS.find((t) => t.id === tool)?.hint}</span>
         <span className="ml-auto text-xs">
           API:{' '}
           <span className={backend === 'ok' ? 'text-green-600' : backend === 'down' ? 'text-red-600' : 'text-slate-400'}>
@@ -124,6 +155,7 @@ export default function App() {
             ref={canvas}
             hoopMm={HOOP}
             tool={tool}
+            sides={sides}
             reference={reference}
             colors={colors}
             onShapeCreated={(id, kind) => {
@@ -144,7 +176,10 @@ export default function App() {
               <label className="block">
                 縫い種
                 <select className="mt-1 w-full rounded border p-1" value={selected.type}
-                  onChange={(e) => update({ type: e.target.value as StitchType })}>
+                  onChange={(e) => {
+                    const type = e.target.value as StitchType
+                    update({ type, stitch_length: DEFAULT_LENGTH[type] })
+                  }}>
                   {(isClosed ? CLOSED_TYPES : OPEN_TYPES).map((t) => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}
                 </select>
               </label>
@@ -153,9 +188,16 @@ export default function App() {
                   <NumField label="角度 (°)" value={selected.angle} step={5} onChange={(v) => update({ angle: v })} />
                   <NumField label="密度 / 行間隔 (mm)" value={selected.density} step={0.05} onChange={(v) => update({ density: v })} />
                   <NumField label="プルコンペンセーション (mm)" value={selected.pull_compensation} step={0.05} onChange={(v) => update({ pull_compensation: v })} />
+                  <label className="block">
+                    下縫い
+                    <select className="mt-1 w-full rounded border p-1" value={selected.underlay}
+                      onChange={(e) => update({ underlay: e.target.value as Underlay })}>
+                      {(Object.keys(UNDERLAY_LABEL) as Underlay[]).map((u) => <option key={u} value={u}>{UNDERLAY_LABEL[u]}</option>)}
+                    </select>
+                  </label>
                 </>
               )}
-              <NumField label="針目の長さ (mm)" value={selected.stitch_length} step={0.1} onChange={(v) => update({ stitch_length: v })} />
+              <NumField label={selected.type === 'fill_satin' ? '最大針目長 / 分割 (mm)' : '針目の長さ (mm)'} value={selected.stitch_length} step={0.1} onChange={(v) => update({ stitch_length: v })} />
               <label className="flex items-center gap-2">
                 糸色 <input type="color" value={selected.color} onChange={(e) => update({ color: e.target.value })} />
               </label>
