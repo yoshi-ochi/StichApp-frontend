@@ -1,10 +1,11 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react'
 import { ActiveSelection, Canvas, FabricImage, Group, Path, Point as FPoint, Polyline, Rect, filters, util, type TPointerEventInfo } from 'fabric'
 import type { Point, StitchBlock } from '../types/embroidery'
 import { ellipseModel, polygonModel, rectModel, toSvgPath, type Anchor, type PathModel, type Vec } from '../canvas/pathModel'
 import { createShape, currentModel, isShape, replaceShape, shapeStyle, type ShapeObject } from '../canvas/shapes'
 import { NodeEditor, isControl } from '../canvas/nodeEditor'
-import { PX_PER_MM, isFilled, type ShapeDoc } from '../document'
+import { PX_PER_MM, isFilled, readAsDataUrl, type ShapeDoc } from '../document'
+import type { ReferenceState } from '../project'
 
 export type Tool = 'select' | 'pen' | 'rect' | 'ellipse' | 'star' | 'polygon'
 const SHAPE_TOOLS: Tool[] = ['rect', 'ellipse', 'star', 'polygon']
@@ -31,6 +32,10 @@ export interface CanvasHandle {
   getReference: () => { file: File; mmPerPx: number; width: number; height: number } | null
   /** 元画像のピクセル座標 → キャンバス (シーン) 座標。下絵の位置・拡大・回転を反映 */
   referenceToScene: (pts: Point[]) => Vec[]
+  /** 保存用: 下絵の画像と現在の配置 */
+  getReferenceState: () => ReferenceState | null
+  /** 読み込み用: 下絵を配置ごと復元 (null で下絵を外す) */
+  restoreReference: (state: ReferenceState | null) => Promise<void>
 }
 
 interface Props {
@@ -65,6 +70,7 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
   const editorRef = useRef<NodeEditor | null>(null)
   const refImage = useRef<FabricImage | null>(null)
   const refFile = useRef<File | null>(null)
+  const refDataUrl = useRef<string | null>(null)
   const stitchLayer = useRef<Group | null>(null)
   // イベントハンドラから最新の props を参照するための ref
   const latest = useRef({ tool, sides, onCreate, onGeometry, onSelect })
@@ -352,7 +358,7 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
   }, [selectedId, shapes])
 
   // 2.1 下絵: 不透明度・ロック・フィルター
-  useEffect(() => {
+  const applyReferenceOptions = useCallback(() => {
     const img = refImage.current
     const canvas = canvasRef.current
     if (!img || !canvas) return
@@ -366,26 +372,65 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
     if (locked && canvas.getActiveObject() === img) canvas.discardActiveObject()
     canvas.requestRenderAll()
   }, [reference, tool])
+  useEffect(applyReferenceOptions, [applyReferenceOptions])
 
-  useImperativeHandle(ref, () => ({
-    async loadReference(file) {
+  /** 下絵画像を差し替える (配置 placement が無ければ枠に収めて中央へ) */
+  const placeReference = useCallback(
+    async (file: File, dataUrl: string, placement?: Omit<ReferenceState, 'dataUrl' | 'name'>) => {
       const canvas = canvasRef.current
       if (!canvas) return
-      const url = URL.createObjectURL(file)
-      const img = await FabricImage.fromURL(url)
-      URL.revokeObjectURL(url)
+      const img = await FabricImage.fromURL(dataUrl)
       if (refImage.current) canvas.remove(refImage.current)
-      const scale = Math.min(canvas.width / img.width, canvas.height / img.height)
+      const fit = Math.min(canvas.width / img.width, canvas.height / img.height)
       img.set({
-        left: canvas.width / 2, top: canvas.height / 2, originX: 'center', originY: 'center',
-        scaleX: scale, scaleY: scale, opacity: reference.opacity,
-        selectable: !reference.locked, evented: !reference.locked,
+        originX: 'center',
+        originY: 'center',
+        ...(placement ?? { left: canvas.width / 2, top: canvas.height / 2, scaleX: fit, scaleY: fit }),
       })
       refImage.current = img
       refFile.current = file
+      refDataUrl.current = dataUrl
       canvas.add(img)
       canvas.sendObjectToBack(img)
-      canvas.requestRenderAll()
+      applyReferenceOptions()
+    },
+    [applyReferenceOptions],
+  )
+
+  useImperativeHandle(ref, () => ({
+    async loadReference(file) {
+      await placeReference(file, await readAsDataUrl(file))
+    },
+    getReferenceState() {
+      const img = refImage.current
+      if (!img || !refDataUrl.current) return null
+      return {
+        dataUrl: refDataUrl.current,
+        name: refFile.current?.name ?? 'reference',
+        left: img.left,
+        top: img.top,
+        scaleX: img.scaleX,
+        scaleY: img.scaleY,
+        angle: img.angle,
+        flipX: img.flipX,
+        flipY: img.flipY,
+      }
+    },
+    async restoreReference(state) {
+      const canvas = canvasRef.current
+      if (!canvas) return
+      if (!state) {
+        if (refImage.current) canvas.remove(refImage.current)
+        refImage.current = null
+        refFile.current = null
+        refDataUrl.current = null
+        canvas.requestRenderAll()
+        return
+      }
+      const blob = await (await fetch(state.dataUrl)).blob()
+      const file = new File([blob], state.name, { type: blob.type })
+      const { dataUrl, name: _n, ...placement } = state
+      await placeReference(file, dataUrl, placement)
     },
     showStitches(blocks) {
       const canvas = canvasRef.current

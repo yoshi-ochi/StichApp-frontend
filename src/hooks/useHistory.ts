@@ -47,5 +47,10 @@ export function useHistory<T>(initial: T) {
     )
   }, [])
 
-  return { state: s.present, commit, undo, redo, canUndo: s.past.length > 0, canRedo: s.future.length > 0 }
+  /** 履歴を消して state を置き換える (ファイルを開く・新規作成) */
+  const reset = useCallback((state: T) => {
+    setS({ past: [], present: state, future: [], lastKey: null, lastTime: 0 })
+  }, [])
+
+  return { state: s.present, commit, undo, redo, reset, canUndo: s.past.length > 0, canRedo: s.future.length > 0 }
 }

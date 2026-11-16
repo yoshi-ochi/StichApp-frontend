@@ -26,6 +26,8 @@ import {
   type ShapeMeta,
 } from './document'
 import type { PathModel } from './canvas/pathModel'
+import { PROJECT_EXT, downloadProject, parseProject, serializeProject, type ProjectFile } from './project'
+import { clearAutosave, loadAutosave, writeAutosave } from './autosave'
 import {
   CLOSED_TYPES,
   FILL_TYPES,
@@ -56,8 +58,8 @@ const TOOLS: { id: Tool; label: string; hint: string }[] = [
   { id: 'polygon', label: '多角形', hint: '中心からドラッグで作成' },
 ]
 
-const btn = 'rounded px-3 py-1.5 text-sm border border-slate-300 hover:bg-slate-100 disabled:opacity-40'
-const btnOn = 'rounded px-3 py-1.5 text-sm border border-blue-600 bg-blue-600 text-white'
+const btn = 'shrink-0 whitespace-nowrap rounded px-3 py-1.5 text-sm border border-slate-300 hover:bg-slate-100 disabled:opacity-40'
+const btnOn = 'shrink-0 whitespace-nowrap rounded px-3 py-1.5 text-sm border border-blue-600 bg-blue-600 text-white'
 
 const isTyping = (e: KeyboardEvent) => {
   const t = e.target as HTMLElement | null
@@ -66,7 +68,16 @@ const isTyping = (e: KeyboardEvent) => {
 
 export default function App() {
   const canvas = useRef<CanvasHandle>(null)
-  const { state: shapes, commit, undo, redo, canUndo, canRedo } = useHistory<DesignDoc>([])
+  const { state: shapes, commit, undo, redo, reset, canUndo, canRedo } = useHistory<DesignDoc>([])
+  const [projectName, setProjectName] = useState('StichApp')
+  // 下絵の差し替え回数 (未保存判定用)
+  const [refVersion, setRefVersion] = useState(0)
+  // 最後にファイルへ保存/から読み込みした時点。これと違えば未保存
+  const [saved, setSaved] = useState<{ shapes: DesignDoc; refVersion: number; name: string }>({ shapes, refVersion: 0, name: 'StichApp' })
+  const [notice, setNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(null)
+  const [restoreOffer, setRestoreOffer] = useState<ProjectFile | null>(null)
+  const [autosaveReady, setAutosaveReady] = useState(false)
+  const fileInput = useRef<HTMLInputElement>(null)
   const [tool, setTool] = useState<Tool>('select')
   const [sides, setSides] = useState(5)
   const [reference, setReference] = useState<ReferenceOptions>({ opacity: 0.5, locked: true, grayscale: false, invert: false })
@@ -75,7 +86,9 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [backend, setBackend] = useState<'checking' | 'ok' | 'down'>('checking')
-  const [hasReference, setHasReference] = useState(false)
+  // 読み込み中の下絵のファイル名 (null = 下絵なし)
+  const [refName, setRefName] = useState<string | null>(null)
+  const hasReference = refName !== null
   const [simPlan, setSimPlan] = useState<PlanResponse | null>(null)
   const [simBusy, setSimBusy] = useState(false)
   const [punch, setPunch] = useState<{ busy: boolean; error: string | null; count: number | null }>({ busy: false, error: null, count: null })
@@ -87,6 +100,91 @@ export default function App() {
     const t = setInterval(check, 10_000)
     return () => clearInterval(t)
   }, [])
+
+  const dirty = shapes !== saved.shapes || refVersion !== saved.refVersion || projectName !== saved.name
+
+  // ---- プロジェクト: 保存・読み込み・新規・自動保存 ----
+  const buildProject = useCallback(
+    () =>
+      serializeProject({
+        name: projectName,
+        hoop: HOOP,
+        shapes,
+        reference: canvas.current?.getReferenceState() ?? null,
+        referenceOptions: reference,
+      }),
+    [projectName, shapes, reference],
+  )
+
+  const markSaved = (doc: DesignDoc, name: string, version: number) => setSaved({ shapes: doc, refVersion: version, name })
+
+  const saveProject = useCallback(() => {
+    downloadProject(buildProject())
+    setSaved({ shapes, refVersion, name: projectName })
+    setNotice({ kind: 'info', text: `「${projectName}${PROJECT_EXT}」を保存しました` })
+  }, [buildProject, shapes, refVersion, projectName])
+
+  const applyProject = async (p: ProjectFile, warnings: string[], asSaved: boolean) => {
+    for (const [id, data] of Object.entries(p.images)) imageStore.set(id, data)
+    reset(p.shapes)
+    setProjectName(p.name)
+    setReference(p.reference_options)
+    setSelectedId(null)
+    setTool('select')
+    setResult(null)
+    canvas.current?.clearStitches()
+    await canvas.current?.restoreReference(p.reference)
+    setRefName(p.reference?.name ?? null)
+    const v = refVersion + 1
+    setRefVersion(v)
+    // 自動保存から戻した場合はファイル未保存として扱う
+    markSaved(asSaved ? p.shapes : [], p.name, asSaved ? v : -1)
+    setNotice(warnings.length ? { kind: 'error', text: warnings.join(' / ') } : null)
+  }
+
+  const confirmDiscard = () => !dirty || window.confirm('保存していない変更があります。破棄してよろしいですか？')
+
+  const openProjectFile = async (file: File) => {
+    try {
+      const { project, warnings } = parseProject(await file.text())
+      await applyProject(project, warnings, true)
+      if (!warnings.length) setNotice({ kind: 'info', text: `「${file.name}」を開きました` })
+    } catch (e) {
+      setNotice({ kind: 'error', text: e instanceof Error ? e.message : String(e) })
+    }
+  }
+
+  const newProject = async () => {
+    if (!confirmDiscard()) return
+    const { project } = parseProject(JSON.stringify(serializeProject({
+      name: 'StichApp', hoop: HOOP, shapes: [], reference: null,
+      referenceOptions: { opacity: 0.5, locked: true, grayscale: false, invert: false },
+    })))
+    await applyProject(project, [], true)
+    void clearAutosave()
+  }
+
+  // 起動時: 前回の自動保存があれば復元を提案 (決めるまで自動保存は止める)
+  useEffect(() => {
+    void loadAutosave().then((p) => {
+      if (p && (p.shapes?.length || p.reference)) setRestoreOffer(p)
+      else setAutosaveReady(true)
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!autosaveReady) return
+    const t = setTimeout(() => void writeAutosave(buildProject()), 1500)
+    return () => clearTimeout(t)
+  }, [autosaveReady, buildProject, refVersion])
+
+  // 未保存のまま閉じようとしたら警告
+  useEffect(() => {
+    if (!dirty) return
+    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [dirty])
 
   // Undo などで選択中の図形が消えた場合は未選択として扱う
   const selected = shapes.find((s) => s.id === rawSelectedId) ?? null
@@ -129,9 +227,21 @@ export default function App() {
   // ---- キーボード: Undo / Redo / 削除 ----
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isTyping(e)) return
+      if (e.defaultPrevented) return
       const mod = e.ctrlKey || e.metaKey
       const k = e.key.toLowerCase()
+      // 保存・開くは入力中でも効かせる
+      if (mod && k === 's') {
+        e.preventDefault()
+        saveProject()
+        return
+      }
+      if (mod && k === 'o') {
+        e.preventDefault()
+        if (confirmDiscard()) fileInput.current?.click()
+        return
+      }
+      if (isTyping(e)) return
       if (mod && k === 'z' && !e.shiftKey) {
         e.preventDefault()
         undo()
@@ -145,7 +255,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [undo, redo, remove, selectedId])
+  })
 
   // 2.4 オートパンチ: 結果を下絵の配置に合わせて図形化し、1ステップで追加
   const runAutoPunch = async (opt: AutoPunchOptions) => {
@@ -206,7 +316,7 @@ export default function App() {
     update({ photo: { ...selected.photo, ...patch } })
   }
 
-  const exportRequest = (name = 'StichApp') => ({
+  const exportRequest = (name = projectName) => ({
     name,
     hoop_width_mm: HOOP.width,
     hoop_height_mm: HOOP.height,
@@ -244,7 +354,20 @@ export default function App() {
   return (
     <div className="flex h-full flex-col bg-slate-50 text-slate-800">
       <header className="flex items-center gap-2 border-b bg-white px-4 py-2">
-        <h1 className="mr-4 font-semibold">StichApp</h1>
+        <h1 className="mr-2 shrink-0 font-semibold">StichApp</h1>
+        <input value={projectName} maxLength={64} aria-label="プロジェクト名" title="プロジェクト名 (保存ファイル名・PES のデザイン名)"
+          className="w-36 shrink-0 rounded border px-2 py-1 text-sm" onChange={(e) => setProjectName(e.target.value)} />
+        <span className={`w-3 text-center text-blue-600 ${dirty ? '' : 'invisible'}`} title="未保存の変更があります">●</span>
+        <button className={btn} onClick={() => void newProject()} title="新規">新規</button>
+        <button className={btn} onClick={() => confirmDiscard() && fileInput.current?.click()} title="開く (Ctrl+O)">開く</button>
+        <button className={btn} onClick={saveProject} title="保存 (Ctrl+S)">保存</button>
+        <input ref={fileInput} type="file" accept={`${PROJECT_EXT},.json,application/json`} className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            e.target.value = ''
+            if (f) void openProjectFile(f)
+          }} />
+        <span className="mx-1 h-6 border-l" />
         <button className={btn} disabled={!canUndo} onClick={undo} title="元に戻す (Ctrl+Z)">↶</button>
         <button className={btn} disabled={!canRedo} onClick={redo} title="やり直し (Ctrl+Y / Ctrl+Shift+Z)">↷</button>
         <span className="mx-1 h-6 border-l" />
@@ -266,18 +389,48 @@ export default function App() {
           </span>
         </span>
       </header>
+      {restoreOffer && (
+        <div className="flex items-center gap-3 border-b bg-blue-50 px-4 py-2 text-sm">
+          <span>
+            前回の作業「{restoreOffer.name}」({restoreOffer.shapes.length} 図形
+            {restoreOffer.saved_at ? `・${new Date(restoreOffer.saved_at).toLocaleString()}` : ''}) が残っています。復元しますか？
+          </span>
+          <button className={btnOn} onClick={async () => {
+            const { project, warnings } = parseProject(JSON.stringify(restoreOffer))
+            await applyProject(project, warnings, false)
+            setRestoreOffer(null)
+            setAutosaveReady(true)
+          }}>復元</button>
+          <button className={btn} onClick={() => {
+            void clearAutosave()
+            setRestoreOffer(null)
+            setAutosaveReady(true)
+          }}>破棄</button>
+        </div>
+      )}
+      {notice && (
+        <div className={`flex items-center gap-2 border-b px-4 py-1.5 text-xs ${notice.kind === 'error' ? 'bg-amber-50 text-amber-900' : 'bg-emerald-50 text-emerald-900'}`}>
+          <span className="flex-1">{notice.text}</span>
+          <button className="px-1" onClick={() => setNotice(null)} aria-label="閉じる">×</button>
+        </div>
+      )}
 
       <div className="flex min-h-0 flex-1">
         {/* 左: 下絵管理 (2.1) + 縫い順 */}
         <aside className="w-64 space-y-3 overflow-y-auto border-r bg-white p-4 text-sm">
           <h2 className="font-semibold">下絵</h2>
+          <p className="truncate text-xs text-slate-600" title={refName ?? ''}>{refName ? `現在: ${refName}` : '下絵なし'}</p>
           <input
             type="file"
             accept="image/png,image/jpeg,image/svg+xml"
             className="w-full text-xs"
             onChange={(e) => {
               const f = e.target.files?.[0]
-              if (f) void canvas.current?.loadReference(f).then(() => setHasReference(true))
+              e.target.value = ''
+              if (f) void canvas.current?.loadReference(f).then(() => {
+                setRefName(f.name)
+                setRefVersion((v) => v + 1)
+              })
             }}
           />
           <label className="block">
@@ -394,6 +547,7 @@ export default function App() {
           )}
           <hr />
           <ExportPanel
+            name={projectName}
             disabled={!shapes.some((s) => s.visible)}
             onExport={(name) => api.exportPes(exportRequest(name))}
           />

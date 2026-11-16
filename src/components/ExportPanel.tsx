@@ -2,6 +2,8 @@ import { useState } from 'react'
 import type { ExportResponse } from '../types/embroidery'
 
 interface Props {
+  /** デザイン名 (プロジェクト名と共通) */
+  name: string
   disabled: boolean
   onExport: (name: string) => Promise<ExportResponse>
 }
@@ -19,8 +21,7 @@ function download(res: ExportResponse) {
 }
 
 /** 2.5 PES 書き出し: ファイル保存 + 糸替え表 (ミシンに表示される糸番号) */
-export function ExportPanel({ disabled, onExport }: Props) {
-  const [name, setName] = useState('StichApp')
+export function ExportPanel({ name, disabled, onExport }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [last, setLast] = useState<ExportResponse | null>(null)
@@ -43,10 +44,7 @@ export function ExportPanel({ disabled, onExport }: Props) {
   return (
     <section className="space-y-2">
       <h2 className="font-semibold">PES 書き出し</h2>
-      <label className="block text-xs">
-        デザイン名 (ミシン表示は先頭 8 文字・英数字)
-        <input value={name} maxLength={64} className="mt-1 w-full rounded border p-1" onChange={(e) => setName(e.target.value)} />
-      </label>
+      <p className="text-xs text-slate-500">デザイン名 = プロジェクト名「{name}」(ミシン表示は先頭 8 文字・英数字)</p>
       <button
         className="w-full rounded border border-emerald-700 bg-emerald-600 px-3 py-1.5 text-sm text-white disabled:opacity-40"
         disabled={disabled || busy}

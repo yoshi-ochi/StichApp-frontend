@@ -30,6 +30,8 @@ npm run dev            # http://localhost:5173
 | `src/types/embroidery.ts` | バックエンドと共有する API 型（座標単位は mm） |
 | `src/api/client.ts` | API クライアント |
 | `src/App.tsx` | 画面レイアウト・ステッチ属性パネル・キーボード操作 |
+| `src/project.ts` | プロジェクトファイル `.stich.json`（図形・フォト画像・下絵と配置）の保存・検証付き読み込み |
+| `src/autosave.ts` | IndexedDB への自動保存（起動時に復元を提案） |
 | `src/document.ts` | 編集中デザインのデータ（配列の並び = 縫い順）。Undo/Redo の単位 |
 | `src/hooks/useHistory.ts` | Undo/Redo 履歴（数値入力の連続変更は1秒以内なら1ステップに統合） |
 | `src/components/AutoPunchPanel.tsx` | オートパンチ（下絵 → 色領域の図形。下絵の配置に合わせて配置） |
@@ -45,5 +47,6 @@ npm run dev            # http://localhost:5173
 | ペン | クリックで角、ドラッグで曲線アンカー。始点クリックで領域、ダブルクリックか Enter でライン確定、Esc で取消 |
 | 四角 / 円 | ドラッグ（Shift で正方形 / 正円） |
 | 星 / 多角形 | 中心からドラッグ（頂点数はツールバーで指定） |
+| ファイル | Ctrl+S で保存（`.stich.json` をダウンロード）、Ctrl+O で開く。編集内容は自動保存され、次回起動時に復元できる |
 | 共通 | Ctrl+Z で元に戻す、Ctrl+Y か Ctrl+Shift+Z でやり直し、Delete で選択中の図形を削除 |
 | 選択 | 図形のダブルクリックでノード編集。アンカーをダブルクリックすると角とスムーズを切り替え、Delete で削除、Esc か空白クリックで終了 |
