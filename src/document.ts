@@ -2,6 +2,16 @@
 import type { PathModel } from './canvas/pathModel'
 import { flatten } from './canvas/pathModel'
 import { FILL_TYPES, type PhotoOptions, type Point, type StitchPath, type StitchType } from './types/embroidery'
+import type { TextSource } from './lettering/text'
+import type { Vec } from './canvas/pathModel'
+
+/** 文字入れで作られた図形のまとまり。同じ group の図形は一緒に打ち直される */
+export interface TextMeta {
+  group: string
+  source: TextSource
+  /** この図形のアンカーの、レイアウト時 (配置前) の座標 (mm)。現在位置との対応から変形を求める */
+  ref: Vec[]
+}
 
 /** 1mm あたりのピクセル数 (表示倍率)。PathModel はこの倍率のシーン座標で持つ */
 export const PX_PER_MM = 5
@@ -12,6 +22,8 @@ const FLATTEN_STEP_MM = 0.5
 export type ShapeMeta = Omit<StitchPath, 'coordinates' | 'holes' | 'closed' | 'photo'> & {
   /** フォトステッチ設定。画像本体は imageStore に置き、ここには ID だけ持つ (履歴を軽くするため) */
   photo?: PhotoOptions & { image_id: string }
+  /** 文字入れの元情報 (打ち直し編集用) */
+  text?: TextMeta
 }
 
 /** 画像本体 (data URL)。履歴から参照されうるので削除しない */
@@ -67,7 +79,7 @@ export function newShape(model: PathModel): ShapeDoc {
 
 const toMm = (v: { x: number; y: number }): Point => [v.x / PX_PER_MM, v.y / PX_PER_MM]
 
-export function toStitchPath({ model, visible: _v, photo, ...meta }: ShapeDoc): StitchPath {
+export function toStitchPath({ model, visible: _v, photo, text: _t, ...meta }: ShapeDoc): StitchPath {
   if (meta.type === 'photo' && photo) {
     // 角の 4 点をそのまま渡す (曲線化しない)
     const { image_id, ...opts } = photo

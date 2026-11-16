@@ -17,6 +17,28 @@ export function openFont(data: ArrayBuffer, postscriptName?: string): Font[] {
   return isCollection(f) ? f.fonts : [f]
 }
 
+/** フォントの参照 (本体は保存しない: サイズ・ライセンスのため) */
+export interface FontRef {
+  postscriptName: string
+  label: string
+  /** local = PC にインストール済み (Local Font Access) / file = ファイルから */
+  origin: 'local' | 'file'
+  fileName?: string
+}
+
+export type LetteringStitch = 'satin_auto' | 'fill_tatami' | 'fill_satin' | 'satin_line' | 'running' | 'triple_running'
+
+/** 文字入れの元情報。打ち直し編集で使う */
+export interface TextSource {
+  text: string
+  font: FontRef
+  opt: LetteringOptions
+  stitch: LetteringStitch
+  color: string
+  angle: number
+  satinWidth: number
+}
+
 export interface LetteringOptions {
   /** 全角 (em) の高さ (mm) */
   sizeMm: number

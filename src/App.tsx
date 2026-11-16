@@ -14,6 +14,8 @@ import { Simulator } from './components/Simulator'
 import { PatchPanel, type BorderOptions, type CutOptions } from './components/PatchPanel'
 import { AnalysisPanel, type AnalysisSettings } from './components/AnalysisPanel'
 import type { LetteringInsert } from './components/LetteringDialog'
+import type { LetteringResult, TextSource } from './lettering/text'
+import { applyAffine, currentPlacement, translate, type Affine } from './lettering/placement'
 
 // 文字入れはフォント解析ライブラリ (fontkit) が大きいので、開いたときに読み込む
 const LetteringDialog = lazy(() => import('./components/LetteringDialog').then((m) => ({ default: m.LetteringDialog })))
@@ -30,6 +32,7 @@ import {
   readAsDataUrl,
   toStitchPath,
   type DesignDoc,
+  type ShapeDoc,
   type ShapeMeta,
 } from './document'
 import { mapModel, type PathModel } from './canvas/pathModel'
@@ -100,7 +103,8 @@ export default function App() {
   const hasReference = refName !== null
   const [simPlan, setSimPlan] = useState<PlanResponse | null>(null)
   const [simBusy, setSimBusy] = useState(false)
-  const [letteringOpen, setLetteringOpen] = useState(false)
+  // 文字入れダイアログ: group があれば打ち直し編集
+  const [lettering, setLettering] = useState<{ group?: string; initial?: TextSource } | null>(null)
   // カットライン: 計算したときのドキュメントと組で持ち、図形が変わったら無効にする
   const [cutState, setCutState] = useState<{ res: CutlineResponse; doc: DesignDoc } | null>(null)
   // 3-2 解析: カットラインと同様、計算時のドキュメントと組で持つ
@@ -338,36 +342,61 @@ export default function App() {
     paths: shapes.filter((s) => s.visible).map(toStitchPath),
   })
 
-  // 文字入れ: 字形をフープ中央に配置し、1 ステップで追加
-  const insertLettering = ({ result, stitch: choice, color, angle, satinWidth }: LetteringInsert) => {
+  // 文字入れ: 字形を図形化する。新規はフープ中央、打ち直しは今の配置 (移動・拡大・回転) を引き継ぐ
+  const buildTextShapes = (result: LetteringResult, source: TextSource, place: Affine, group: string): ShapeDoc[] => {
+    const choice = source.stitch
     // satin_auto = 線の流れに沿うサテン塗り
     const stitch = choice === 'satin_auto' ? 'fill_satin' : choice
     const isFillStitch = stitch === 'fill_tatami' || stitch === 'fill_satin'
     const models = isFillStitch ? result.fills : result.outlines
-    const pts = result.outlines.flatMap((m) => m.anchors)
-    if (!models.length || !pts.length) return
-    const cx = (Math.min(...pts.map((p) => p.x)) + Math.max(...pts.map((p) => p.x))) / 2
-    const cy = (Math.min(...pts.map((p) => p.y)) + Math.max(...pts.map((p) => p.y))) / 2
-    const dx = HOOP.width / 2 - cx
-    const dy = HOOP.height / 2 - cy
-    const added = models.map((m) => {
-      const model = mapModel(m, (v) => ({ x: (v.x + dx) * PX_PER_MM, y: (v.y + dy) * PX_PER_MM }))
+    return models.map((m) => {
+      const model = mapModel(m, (v) => {
+        const p = applyAffine(place, v)
+        return { x: p.x * PX_PER_MM, y: p.y * PX_PER_MM }
+      })
       const base = newShape(model)
       return {
         ...base,
         type: stitch,
-        color,
-        angle,
-        satin_width: satinWidth,
+        color: source.color,
+        angle: source.angle,
+        satin_width: source.satinWidth,
         auto_angle: choice === 'satin_auto',
         stitch_length: DEFAULT_LENGTH[stitch],
         underlay: stitch === 'satin_line' ? ('edge' as const) : isFillStitch ? base.underlay : ('none' as const),
+        text: { group, source, ref: m.anchors.map((a) => ({ x: a.x, y: a.y })) },
       }
     })
-    commit((doc) => [...doc, ...added])
-    setLetteringOpen(false)
+  }
+
+  const applyLettering = ({ result, source }: LetteringInsert) => {
+    const pts = result.outlines.flatMap((m) => m.anchors)
+    if (!pts.length) return
+    const editingGroup = lettering?.group
+    if (editingGroup) {
+      // 打ち直し: 同じまとまりの図形を、縫い順の同じ位置で入れ替える
+      const old = shapes.filter((s) => s.text?.group === editingGroup)
+      const place = currentPlacement(old)
+      const added = buildTextShapes(result, source, place, editingGroup)
+      commit((doc) => {
+        const at = doc.findIndex((s) => s.text?.group === editingGroup)
+        const rest = doc.filter((s) => s.text?.group !== editingGroup)
+        const idx = at < 0 ? rest.length : doc.slice(0, at).filter((s) => s.text?.group !== editingGroup).length
+        return [...rest.slice(0, idx), ...added, ...rest.slice(idx)]
+      })
+      setSelectedId(added[0]?.id ?? null)
+      setNotice({ kind: 'info', text: `文字を更新しました (${added.length} 個の図形・Ctrl+Z で元に戻す)` })
+    } else {
+      const xs = pts.map((p) => p.x)
+      const ys = pts.map((p) => p.y)
+      const place = translate(HOOP.width / 2 - (Math.min(...xs) + Math.max(...xs)) / 2, HOOP.height / 2 - (Math.min(...ys) + Math.max(...ys)) / 2)
+      const added = buildTextShapes(result, source, place, `txt_${crypto.randomUUID().slice(0, 8)}`)
+      commit((doc) => [...doc, ...added])
+      setSelectedId(added[0]?.id ?? null)
+      setNotice({ kind: 'info', text: `文字を ${added.length} 個の図形として追加しました (Ctrl+Z で取消)` })
+    }
+    setLettering(null)
     setTool('select')
-    setNotice({ kind: 'info', text: `文字を ${added.length} 個の図形として追加しました (Ctrl+Z で取消)` })
   }
 
   // 3-1 カットライン / 縁取り
@@ -474,7 +503,7 @@ export default function App() {
         {TOOLS.map((t) => (
           <button key={t.id} className={tool === t.id ? btnOn : btn} onClick={() => setTool(t.id)}>{t.label}</button>
         ))}
-        <button className={btn} onClick={() => setLetteringOpen(true)} title="文字入れ">文字</button>
+        <button className={btn} onClick={() => setLettering({})} title="文字入れ">文字</button>
         {(tool === 'star' || tool === 'polygon') && (
           <label className="ml-1 text-xs">
             頂点数
@@ -585,6 +614,11 @@ export default function App() {
           {selected && (
             <>
               <p className="text-xs text-slate-500">{selected.id}</p>
+              {selected.text && (
+                <button className={`${btnOn} w-full`} onClick={() => setLettering({ group: selected.text!.group, initial: selected.text!.source })}>
+                  文字「{selected.text.source.text.split('\n').join(' ').slice(0, 12)}」を編集…
+                </button>
+              )}
               <label className="block">
                 縫い種
                 <select className="mt-1 w-full rounded border p-1" value={selected.type}
@@ -684,9 +718,9 @@ export default function App() {
           />
         </aside>
       </div>
-      {letteringOpen && (
+      {lettering && (
         <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 text-white">文字入れを準備中…</div>}>
-          <LetteringDialog hoopMm={HOOP} onInsert={insertLettering} onClose={() => setLetteringOpen(false)} />
+          <LetteringDialog key={lettering.group ?? 'new'} hoopMm={HOOP} initial={lettering.initial} onInsert={applyLettering} onClose={() => setLettering(null)} />
         </Suspense>
       )}
       {simPlan && <Simulator plan={simPlan} hoopMm={HOOP} onClose={() => setSimPlan(null)} />}

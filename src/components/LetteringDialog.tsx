@@ -1,6 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toSvgPath, type PathModel } from '../canvas/pathModel'
-import { layoutText, openFont, type Font, type LetteringOptions, type LetteringResult } from '../lettering/text'
+import {
+  layoutText,
+  openFont,
+  type Font,
+  type FontRef,
+  type LetteringOptions,
+  type LetteringResult,
+  type LetteringStitch,
+  type TextSource,
+} from '../lettering/text'
+
+export type { LetteringStitch }
 
 // Local Font Access API (Chrome / Edge)。型定義が無いので最小限だけ宣言
 interface LocalFontData {
@@ -16,18 +27,15 @@ declare global {
   }
 }
 
-export type LetteringStitch = 'satin_auto' | 'fill_tatami' | 'fill_satin' | 'satin_line' | 'running' | 'triple_running'
-
 export interface LetteringInsert {
   result: LetteringResult
-  stitch: LetteringStitch
-  color: string
-  angle: number
-  satinWidth: number
+  source: TextSource
 }
 
 interface Props {
   hoopMm: { width: number; height: number }
+  /** 打ち直し編集: 元の設定 (無ければ新規) */
+  initial?: TextSource
   onInsert: (v: LetteringInsert) => void
   onClose: () => void
 }
@@ -43,20 +51,30 @@ const STITCH_LABEL: Record<LetteringStitch, string> = {
 
 const MIN_READABLE_MM = 5
 
-// フォントは重いので、ダイアログを閉じても保持しておく
-let cachedFont: { font: Font; label: string } | null = null
+interface LoadedFont {
+  font: Font
+  ref: FontRef
+}
 
-export function LetteringDialog({ hoopMm, onInsert, onClose }: Props) {
-  const [font, setFont] = useState<{ font: Font; label: string } | null>(cachedFont)
+// フォントは重いので、ダイアログを閉じても保持しておく
+let cachedFont: LoadedFont | null = null
+
+export function LetteringDialog({ hoopMm, initial, onInsert, onClose }: Props) {
+  const editing = !!initial
+  // 編集時は元のフォントと同じものが読み込み済みなら使う
+  const [font, setFont] = useState<LoadedFont | null>(() =>
+    !initial || cachedFont?.ref.postscriptName === initial.font.postscriptName ? cachedFont : null,
+  )
   const [localFonts, setLocalFonts] = useState<LocalFontData[] | null>(null)
   const [filter, setFilter] = useState('')
   const [collection, setCollection] = useState<Font[] | null>(null)
-  const [text, setText] = useState('StichApp\n刺繍')
-  const [opt, setOpt] = useState<LetteringOptions>({ sizeMm: 12, spacingMm: 0.5, lineHeight: 1.2, align: 'center' })
-  const [stitch, setStitch] = useState<LetteringStitch>('satin_auto')
-  const [angle, setAngle] = useState(45)
-  const [satinWidth, setSatinWidth] = useState(1.2)
-  const [color, setColor] = useState('#1e3a8a')
+  const [collectionFile, setCollectionFile] = useState('')
+  const [text, setText] = useState(initial?.text ?? 'StichApp\n刺繍')
+  const [opt, setOpt] = useState<LetteringOptions>(initial?.opt ?? { sizeMm: 12, spacingMm: 0.5, lineHeight: 1.2, align: 'center' })
+  const [stitch, setStitch] = useState<LetteringStitch>(initial?.stitch ?? 'satin_auto')
+  const [angle, setAngle] = useState(initial?.angle ?? 45)
+  const [satinWidth, setSatinWidth] = useState(initial?.satinWidth ?? 1.2)
+  const [color, setColor] = useState(initial?.color ?? '#1e3a8a')
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -65,8 +83,8 @@ export function LetteringDialog({ hoopMm, onInsert, onClose }: Props) {
     cachedFont = font
   }, [font])
 
-  const selectFont = (f: Font, label: string) => {
-    setFont({ font: f, label })
+  const selectFont = (f: Font, ref: FontRef) => {
+    setFont({ font: f, ref })
     setCollection(null)
     setError(null)
   }
@@ -76,8 +94,15 @@ export function LetteringDialog({ hoopMm, onInsert, onClose }: Props) {
     setError(null)
     try {
       const fonts = openFont(await file.arrayBuffer())
-      if (fonts.length === 1) selectFont(fonts[0], `${fonts[0].fullName} (${file.name})`)
-      else setCollection(fonts)
+      const refOf = (f: Font): FontRef => ({ postscriptName: f.postscriptName, label: `${f.fullName} (${file.name})`, origin: 'file', fileName: file.name })
+      // 編集中で元のフォントが入っていればそれを選ぶ
+      const same = initial && fonts.find((f) => f.postscriptName === initial.font.postscriptName)
+      if (same) selectFont(same, refOf(same))
+      else if (fonts.length === 1) selectFont(fonts[0], refOf(fonts[0]))
+      else {
+        setCollection(fonts)
+        setCollectionFile(file.name)
+      }
     } catch {
       setError('フォントを読み込めませんでした (TTF / OTF / TTC / WOFF / WOFF2 に対応)')
     } finally {
@@ -104,9 +129,26 @@ export function LetteringDialog({ hoopMm, onInsert, onClose }: Props) {
     setError(null)
     try {
       const fonts = openFont(await (await fd.blob()).arrayBuffer(), fd.postscriptName)
-      selectFont(fonts[0], fd.fullName)
+      selectFont(fonts[0], { postscriptName: fd.postscriptName, label: fd.fullName, origin: 'local' })
     } catch {
       setError(`${fd.fullName} を読み込めませんでした`)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  /** 編集時: 元のフォントを PC から探して読み込む */
+  const reloadOriginal = async () => {
+    if (!initial || !window.queryLocalFonts) return
+    setBusy(`${initial.font.label} を探しています…`)
+    setError(null)
+    try {
+      const all = await window.queryLocalFonts()
+      const fd = all.find((f) => f.postscriptName === initial.font.postscriptName)
+      if (fd) await pickLocal(fd)
+      else setError(`この PC に ${initial.font.label} が見つかりません。別のフォントを選ぶか、フォントファイルを開いてください`)
+    } catch {
+      setError('PC のフォントを確認できませんでした (ブラウザの許可が必要です)')
     } finally {
       setBusy(null)
     }
@@ -141,7 +183,7 @@ export function LetteringDialog({ hoopMm, onInsert, onClose }: Props) {
       }}>
       <div className="flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-lg bg-white shadow-xl">
         <div className="flex items-center border-b px-4 py-2">
-          <h2 className="font-semibold">文字入れ</h2>
+          <h2 className="font-semibold">{editing ? '文字を編集' : '文字入れ'}</h2>
           <button className="ml-auto rounded px-2 text-xl leading-none text-slate-500 hover:bg-slate-100" onClick={onClose} aria-label="閉じる">×</button>
         </div>
         <div className="flex min-h-0 flex-1">
@@ -149,7 +191,19 @@ export function LetteringDialog({ hoopMm, onInsert, onClose }: Props) {
           <div className="w-80 space-y-3 overflow-y-auto border-r p-4 text-sm">
             <section className="space-y-1">
               <h3 className="font-semibold">フォント</h3>
-              <p className="truncate text-xs text-slate-600" title={font?.label}>{font ? `選択中: ${font.label}` : '未選択'}</p>
+              <p className="truncate text-xs text-slate-600" title={font?.ref.label}>{font ? `選択中: ${font.ref.label}` : '未選択'}</p>
+              {editing && !font && initial && (
+                <div className="space-y-1 rounded bg-amber-50 p-2 text-xs text-amber-900">
+                  <p>元のフォント「{initial.font.label}」を読み込んでください (フォント本体はプロジェクトに保存されません)。</p>
+                  {initial.font.origin === 'local' && window.queryLocalFonts ? (
+                    <button className="w-full rounded border border-amber-400 bg-white px-2 py-1 hover:bg-amber-100" onClick={() => void reloadOriginal()}>
+                      PC から「{initial.font.label}」を読み込む
+                    </button>
+                  ) : (
+                    <p>「フォントファイルを開く」で {initial.font.fileName ?? '元のファイル'} を選んでください。</p>
+                  )}
+                </div>
+              )}
               <div className="flex gap-1">
                 {window.queryLocalFonts && (
                   <button className="flex-1 rounded border px-2 py-1 text-xs hover:bg-slate-100" onClick={() => void listLocal()}>PC のフォントから選ぶ</button>
@@ -165,7 +219,10 @@ export function LetteringDialog({ hoopMm, onInsert, onClose }: Props) {
               {collection && (
                 <label className="block text-xs">
                   このファイルには複数の書体があります
-                  <select className={field} defaultValue="" onChange={(e) => selectFont(collection[Number(e.target.value)], collection[Number(e.target.value)].fullName)}>
+                  <select className={field} defaultValue="" onChange={(e) => {
+                    const f = collection[Number(e.target.value)]
+                    selectFont(f, { postscriptName: f.postscriptName, label: `${f.fullName} (${collectionFile})`, origin: 'file', fileName: collectionFile })
+                  }}>
                     <option value="" disabled>選択してください</option>
                     {collection.map((f, i) => <option key={f.postscriptName} value={i}>{f.fullName}</option>)}
                   </select>
@@ -271,8 +328,8 @@ export function LetteringDialog({ hoopMm, onInsert, onClose }: Props) {
                 <button className="rounded border px-3 py-1.5 text-sm hover:bg-slate-100" onClick={onClose}>キャンセル</button>
                 <button className="rounded border border-blue-600 bg-blue-600 px-3 py-1.5 text-sm text-white disabled:opacity-40"
                   disabled={!layout || !previewModels.length}
-                  onClick={() => layout && onInsert({ result: layout, stitch, color, angle, satinWidth })}>
-                  デザインに追加
+                  onClick={() => layout && font && onInsert({ result: layout, source: { text, font: font.ref, opt, stitch, color, angle, satinWidth } })}>
+                  {editing ? '更新' : 'デザインに追加'}
                 </button>
               </div>
             </div>
