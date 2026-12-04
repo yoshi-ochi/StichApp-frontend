@@ -181,7 +181,7 @@ export function LetteringDialog({ hoopMm, initial, onInsert, onClose }: Props) {
         e.stopPropagation()
         if (e.key === 'Escape') onClose()
       }}>
-      <div className="flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-lg bg-white shadow-xl">
+      <div className="flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-lg bg-white">
         <div className="flex items-center border-b px-4 py-2">
           <h2 className="font-semibold">{editing ? '文字を編集' : '文字入れ'}</h2>
           <button className="ml-auto rounded px-2 text-xl leading-none text-slate-500 hover:bg-slate-100" onClick={onClose} aria-label="閉じる">×</button>

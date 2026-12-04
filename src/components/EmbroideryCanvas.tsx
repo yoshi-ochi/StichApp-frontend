@@ -534,7 +534,7 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
     },
   }))
 
-  return <div ref={hostRef} className="inline-block shadow-md" />
+  return <div ref={hostRef} className="inline-block border border-slate-300" />
 }
 
 /** 密度 → 色 (緑 = 普通 / 黄 = 注意 / 赤 = 危険)。0 は透明 */

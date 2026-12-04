@@ -109,6 +109,8 @@ export interface ExportThread {
   pec_index: number
   pec_name: string
   pec_hex: string
+  /** ブラザー刺しゅう糸の色番号 */
+  number: string | null
   stitches: number
 }
 

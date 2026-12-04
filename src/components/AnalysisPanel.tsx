@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { TYPE_LABEL } from '../labels'
 import type { AnalysisResponse, FabricKey } from '../types/embroidery'
+import { threadLabel } from '../threads'
 
 const FABRICS: { key: FabricKey; label: string }[] = [
   { key: 'woven_stable', label: 'デニム・帆布 (伸びにくい)' },
@@ -103,7 +104,7 @@ export function AnalysisPanel({ disabled, result, stale, overlay, onOverlayChang
                 <tr key={t.order}>
                   <td className="truncate">
                     <span className="mr-1 inline-block h-3 w-3 rounded-sm border align-middle" style={{ background: t.pec_hex }} />
-                    {t.pec_name}
+                    {threadLabel(t)}
                   </td>
                   <td className="text-right tabular-nums">{t.top_m} m</td>
                   <td className="text-right tabular-nums">{t.bobbin_m} m</td>

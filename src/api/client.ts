@@ -11,6 +11,7 @@ import type {
   PlanResponse,
   GenerateResponse,
 } from '../types/embroidery'
+import type { ThreadInfo } from '../threads'
 
 // 公開リポジトリなので秘密情報は置かない。接続先は環境変数のみで切り替える。
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''
@@ -43,6 +44,7 @@ async function upload<T>(path: string, form: FormData): Promise<T> {
 
 export const api = {
   health: () => request<{ status: string; version: string }>('/api/health'),
+  threads: () => request<ThreadInfo[]>('/api/threads'),
   generateStitches: (body: GenerateRequest) =>
     request<GenerateResponse>('/api/stitches/generate', {
       method: 'POST',
