@@ -21,6 +21,8 @@ import { applyAffine, currentPlacement, translate, type Affine } from './letteri
 const LetteringDialog = lazy(() => import('./components/LetteringDialog').then((m) => ({ default: m.LetteringDialog })))
 import { TYPE_LABEL } from './labels'
 import { api } from './api/client'
+import { ThreadPicker } from './components/ThreadPicker'
+import { nearestThread, type ThreadInfo } from './threads'
 import { useHistory } from './hooks/useHistory'
 import {
   DEFAULT_LENGTH,
@@ -98,6 +100,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [backend, setBackend] = useState<'checking' | 'ok' | 'down'>('checking')
+  // ブラザー刺しゅう糸の一覧 (バックエンドから)
+  const [threads, setThreads] = useState<ThreadInfo[]>([])
   // 読み込み中の下絵のファイル名 (null = 下絵なし)
   const [refName, setRefName] = useState<string | null>(null)
   const hasReference = refName !== null
@@ -114,7 +118,21 @@ export default function App() {
 
   // バックエンドの死活確認 (再起動しても表示が戻るよう定期的に)
   useEffect(() => {
-    const check = () => api.health().then(() => setBackend('ok'), () => setBackend('down'))
+    let threadsLoaded = false
+    const check = () =>
+      api.health().then(
+        () => {
+          setBackend('ok')
+          // 糸一覧は接続できた最初の 1 回だけ取得
+          if (!threadsLoaded) {
+            threadsLoaded = true
+            api.threads().then(setThreads, () => {
+              threadsLoaded = false
+            })
+          }
+        },
+        () => setBackend('down'),
+      )
     void check()
     const t = setInterval(check, 10_000)
     return () => clearInterval(t)
@@ -277,7 +295,7 @@ export default function App() {
   })
 
   // 2.4 オートパンチ: 結果を下絵の配置に合わせて図形化し、1ステップで追加
-  const runAutoPunch = async (opt: AutoPunchOptions) => {
+  const runAutoPunch = async (opt: AutoPunchOptions, snapToThreads: boolean) => {
     const ref = canvas.current?.getReference()
     if (!ref) return
     setPunch({ busy: true, error: null, count: null })
@@ -293,7 +311,7 @@ export default function App() {
         return {
           ...base,
           type: p.type,
-          color: p.color,
+          color: snapToThreads ? (nearestThread(p.color, threads)?.hex ?? p.color) : p.color,
           angle: p.angle,
           satin_width: p.satin_width,
           stitch_length: DEFAULT_LENGTH[p.type],
@@ -661,9 +679,12 @@ export default function App() {
                 <NumField label={selected.type === 'fill_satin' ? '最大針目長 / 分割 (mm)' : '針目の長さ (mm)'} value={selected.stitch_length} step={0.1} onChange={(v) => update({ stitch_length: v })} />
               )}
               {!(isPhoto && selected.photo?.mode === 'color') && (
-              <label className="flex items-center gap-2">
-                糸色 <input type="color" value={selected.color} onChange={(e) => update({ color: e.target.value })} />
-              </label>
+                <>
+                  <label className="flex items-center gap-2">
+                    糸色 <input type="color" value={selected.color} onChange={(e) => update({ color: e.target.value })} />
+                  </label>
+                  <ThreadPicker color={selected.color} threads={threads} onPick={(hex) => update({ color: hex })} />
+                </>
               )}
               <button className={btn} onClick={() => remove(selected.id)}>削除</button>
             </>

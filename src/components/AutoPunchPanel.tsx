@@ -6,7 +6,7 @@ interface Props {
   busy: boolean
   error: string | null
   lastCount: number | null
-  onRun: (opt: AutoPunchOptions) => void
+  onRun: (opt: AutoPunchOptions, snapToThreads: boolean) => void
 }
 
 /** 2.4 オートパンチ: 下絵を減色して色ごとの領域を図形化する */
@@ -20,6 +20,7 @@ export function AutoPunchPanel({ hasReference, busy, error, lastCount, onRun }: 
     outline_width_mm: 1.2,
     outline_color: 'same',
   })
+  const [snap, setSnap] = useState(true)
   const set = <K extends keyof AutoPunchOptions>(k: K, v: AutoPunchOptions[K]) => setOpt((o) => ({ ...o, [k]: v }))
 
   return (
@@ -46,6 +47,10 @@ export function AutoPunchPanel({ hasReference, busy, error, lastCount, onRun }: 
         背景色を除外
       </label>
       <label className="flex items-center gap-2 text-xs">
+        <input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} />
+        色をブラザー糸に合わせる
+      </label>
+      <label className="flex items-center gap-2 text-xs">
         <input type="checkbox" checked={opt.outline} onChange={(e) => set('outline', e.target.checked)} />
         外周をサテンで縁取り
       </label>
@@ -69,7 +74,7 @@ export function AutoPunchPanel({ hasReference, busy, error, lastCount, onRun }: 
       <button
         className="w-full rounded border border-blue-600 bg-blue-600 px-3 py-1.5 text-sm text-white disabled:opacity-40"
         disabled={!hasReference || busy}
-        onClick={() => onRun(opt)}
+        onClick={() => onRun(opt, snap)}
       >
         {busy ? '解析中…' : '下絵から図形を生成'}
       </button>

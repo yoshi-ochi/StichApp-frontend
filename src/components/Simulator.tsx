@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PlanResponse } from '../types/embroidery'
+import { threadLabel } from '../threads'
 
 // 2.5 縫製シミュレーション: PES と同じコマンド列を、針の動く順に再生する
 
@@ -219,7 +220,7 @@ export function Simulator({ plan, hoopMm, onClose }: Props) {
   const colorName = useCallback(
     (ci: number) => {
       const t = threads[ci]
-      return t ? `${t.pec_name} (${t.pec_index})` : ''
+      return t ? threadLabel(t) : ''
     },
     [threads],
   )
@@ -305,7 +306,7 @@ export function Simulator({ plan, hoopMm, onClose }: Props) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-label="縫製シミュレーション">
-      <div className="flex max-h-full w-full max-w-6xl flex-col overflow-hidden rounded-lg bg-white shadow-xl">
+      <div className="flex max-h-full w-full max-w-6xl flex-col overflow-hidden rounded-lg bg-white">
         <div className="flex items-center border-b px-4 py-2">
           <h2 className="font-semibold">縫製シミュレーション</h2>
           <span className="ml-3 text-xs text-slate-500">Space 再生/停止・←→ 1 針 (Shift で 100)・Esc 閉じる</span>
@@ -315,13 +316,13 @@ export function Simulator({ plan, hoopMm, onClose }: Props) {
         <div className="flex min-h-0 flex-1">
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="relative min-h-0 flex-1 overflow-auto bg-slate-200 p-4">
-              <div className="relative mx-auto shadow" style={{ width: widthPx, height: heightPx }}>
+              <div className="relative mx-auto border border-slate-300" style={{ width: widthPx, height: heightPx }}>
                 {/* 下: 縫い上がった糸 (差分描画) / 上: 針の位置 */}
                 <canvas ref={baseRef} width={canvasW} height={canvasH} style={{ width: widthPx, height: heightPx }} className="absolute inset-0" />
                 <canvas ref={overRef} width={canvasW} height={canvasH} style={{ width: widthPx, height: heightPx }} className="absolute inset-0" />
               </div>
               {notice && (
-                <div className="sticky bottom-2 mx-auto mt-2 w-fit rounded bg-amber-100 px-3 py-2 text-sm text-amber-900 shadow">
+                <div className="sticky bottom-2 mx-auto mt-2 w-fit rounded bg-amber-100 px-3 py-2 text-sm text-amber-900 border border-amber-300">
                   ⏸ {notice} <button className="ml-2 underline" onClick={togglePlay}>続ける</button>
                 </div>
               )}
@@ -365,7 +366,7 @@ export function Simulator({ plan, hoopMm, onClose }: Props) {
                       >
                         <span className="w-4 tabular-nums">{t.order}</span>
                         <span className="h-3 w-3 shrink-0 rounded-sm border" style={{ background: threadMode === 'pec' ? t.pec_hex : t.color }} />
-                        <span className="flex-1 truncate">{t.pec_name} ({t.pec_index})</span>
+                        <span className="flex-1 truncate">{threadLabel(t)}</span>
                         <span className="tabular-nums">{state === 'done' ? '✓' : t.stitches.toLocaleString()}</span>
                       </button>
                     </li>

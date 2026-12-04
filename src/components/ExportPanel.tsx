@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { ExportResponse } from '../types/embroidery'
+import { threadLabel } from '../threads'
 
 interface Props {
   /** デザイン名 (プロジェクト名と共通) */
@@ -80,7 +81,7 @@ export function ExportPanel({ name, disabled, onExport }: Props) {
                     <span className="mr-1 inline-block h-3 w-3 rounded-sm border align-middle" style={{ background: t.color }} />
                     →
                     <span className="mx-1 inline-block h-3 w-3 rounded-sm border align-middle" style={{ background: t.pec_hex }} />
-                    {t.pec_name} ({t.pec_index})
+                    {threadLabel(t)}
                   </td>
                   <td className="text-right tabular-nums">{t.stitches.toLocaleString()}</td>
                 </tr>
