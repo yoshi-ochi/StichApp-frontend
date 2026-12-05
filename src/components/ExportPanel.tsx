@@ -6,7 +6,7 @@ interface Props {
   /** デザイン名 (プロジェクト名と共通) */
   name: string
   disabled: boolean
-  onExport: (name: string) => Promise<ExportResponse>
+  onExport: (name: string, version: 1 | 6) => Promise<ExportResponse>
 }
 
 function download(res: ExportResponse) {
@@ -23,6 +23,7 @@ function download(res: ExportResponse) {
 
 /** 2.5 PES 書き出し: ファイル保存 + 糸替え表 (ミシンに表示される糸番号) */
 export function ExportPanel({ name, disabled, onExport }: Props) {
+  const [version, setVersion] = useState<1 | 6>(6)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [last, setLast] = useState<ExportResponse | null>(null)
@@ -31,7 +32,7 @@ export function ExportPanel({ name, disabled, onExport }: Props) {
     setBusy(true)
     setError(null)
     try {
-      const res = await onExport(name)
+      const res = await onExport(name, version)
       setLast(res)
       download(res)
     } catch (e) {
@@ -46,6 +47,13 @@ export function ExportPanel({ name, disabled, onExport }: Props) {
     <section className="space-y-2">
       <h2 className="font-semibold">PES 書き出し</h2>
       <p className="text-xs text-slate-500">デザイン名 = プロジェクト名「{name}」(ミシン表示は先頭 8 文字・英数字)</p>
+      <label className="block text-xs">
+        形式
+        <select value={version} className="mt-1 w-full rounded border p-1" onChange={(e) => setVersion(Number(e.target.value) as 1 | 6)}>
+          <option value={6}>PES v6 (糸の色・番号を保存)</option>
+          <option value={1}>PES v1 (古い機種向け・64 色)</option>
+        </select>
+      </label>
       <button
         className="w-full rounded border border-emerald-700 bg-emerald-600 px-3 py-1.5 text-sm text-white disabled:opacity-40"
         disabled={disabled || busy}
@@ -79,9 +87,18 @@ export function ExportPanel({ name, disabled, onExport }: Props) {
                   <td className="tabular-nums">{t.order}</td>
                   <td>
                     <span className="mr-1 inline-block h-3 w-3 rounded-sm border align-middle" style={{ background: t.color }} />
-                    →
-                    <span className="mx-1 inline-block h-3 w-3 rounded-sm border align-middle" style={{ background: t.pec_hex }} />
-                    {threadLabel(t)}
+                    {t.pec_hex.toLowerCase() === t.color.toLowerCase() ? (
+                      threadLabel(t)
+                    ) : (
+                      <>
+                        独自色
+                        <span className="text-slate-500">
+                          {' '}(v1 は近い糸
+                          <span className="mx-1 inline-block h-3 w-3 rounded-sm border align-middle" style={{ background: t.pec_hex }} />
+                          {threadLabel(t)})
+                        </span>
+                      </>
+                    )}
                   </td>
                   <td className="text-right tabular-nums">{t.stitches.toLocaleString()}</td>
                 </tr>

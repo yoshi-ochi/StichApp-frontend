@@ -100,6 +100,8 @@ export interface ExportRequest extends GenerateRequest {
   name: string
   hoop_width_mm: number
   hoop_height_mm: number
+  /** PES バージョン。6 = 糸表 (RGB・色番号) を保存 / 1 = PEC 64 色のみ (互換重視) */
+  version?: 1 | 6
 }
 
 export interface ExportThread {

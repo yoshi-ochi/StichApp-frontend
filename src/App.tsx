@@ -735,7 +735,7 @@ export default function App() {
           <ExportPanel
             name={projectName}
             disabled={!shapes.some((s) => s.visible)}
-            onExport={(name) => api.exportPes(exportRequest(name))}
+            onExport={(name, version) => api.exportPes({ ...exportRequest(name), version })}
           />
         </aside>
       </div>
