@@ -1,6 +1,7 @@
 import { useState, type DragEvent } from 'react'
 import { ChevronDown, ChevronRight, Eye, EyeOff, Folder, Group as GroupIcon, Menu, Type, Ungroup } from 'lucide-react'
-import type { DesignDoc, ShapeDoc } from '../document'
+import { isFilled, type DesignDoc, type ShapeDoc } from '../document'
+import { modelBounds, toSvgPath } from '../canvas/pathModel'
 import { blocks, groupLabel, type DropTarget } from '../groups'
 import { TYPE_LABEL } from '../labels'
 
@@ -13,6 +14,27 @@ interface Props {
   onToggleVisible: (ids: string[]) => void
   onGroup: () => void
   onUngroup: () => void
+}
+
+/** 図形のサムネイル (複数ならまとめて 1 枚に) */
+function Thumb({ shapes, size }: { shapes: ShapeDoc[]; size: number }) {
+  const bs = shapes.filter((s) => s.model.anchors.length).map((s) => modelBounds(s.model))
+  if (!bs.length) return <span style={{ width: size, height: size }} className="shrink-0" />
+  const x0 = Math.min(...bs.map((b) => b.x0)), y0 = Math.min(...bs.map((b) => b.y0))
+  const x1 = Math.max(...bs.map((b) => b.x1)), y1 = Math.max(...bs.map((b) => b.y1))
+  const w = Math.max(x1 - x0, 1), h = Math.max(y1 - y0, 1)
+  const pad = Math.max(w, h) * 0.08
+  const side = Math.max(w, h) + pad * 2
+  const sw = side / size * 1.5
+  return (
+    <svg width={size} height={size} className="shrink-0 rounded-sm border border-slate-200 bg-white"
+      viewBox={`${x0 - pad - (side - w - pad * 2) / 2} ${y0 - pad - (side - h - pad * 2) / 2} ${side} ${side}`} aria-hidden>
+      {shapes.map((s) => (
+        <path key={s.id} d={toSvgPath(s.model)} fillRule="evenodd" vectorEffect="non-scaling-stroke"
+          fill={isFilled(s) ? s.color : 'none'} stroke={isFilled(s) ? 'none' : s.color} strokeWidth={isFilled(s) ? 0 : Math.max(sw, 1)} />
+      ))}
+    </svg>
+  )
 }
 
 interface Drag {
@@ -103,8 +125,13 @@ export function SewingOrderPanel({ shapes, selectedIds, onSelect, onDrop, onTogg
         ].join(' ')}>
         {handle({ ids: [s.id], whole: false }, '図形')}
         <span className="w-5 text-right tabular-nums text-slate-500">{index + 1}</span>
-        <span className="h-3 w-3 shrink-0 rounded-sm border border-slate-300" style={{ background: s.color }} />
-        <span className="min-w-0 flex-1 truncate">{TYPE_LABEL[s.type]}</span>
+        <Thumb shapes={[s]} size={30} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">{TYPE_LABEL[s.type]}</span>
+          <span className="flex items-center gap-1 text-[10px] text-slate-500">
+            <span className="h-2.5 w-2.5 shrink-0 border border-slate-300" style={{ background: s.color }} />{s.color}
+          </span>
+        </span>
         {eye([s.id], s.visible)}
       </div>
       {marker(key)}
@@ -163,6 +190,7 @@ export function SewingOrderPanel({ shapes, selectedIds, onSelect, onDrop, onTogg
                     }}>
                     {open ? <ChevronDown size={14} strokeWidth={1.75} /> : <ChevronRight size={14} strokeWidth={1.75} />}
                   </button>
+                  <Thumb shapes={b.shapes} size={30} />
                   {isText ? <Type size={14} strokeWidth={1.75} className="shrink-0 text-slate-500" /> : <Folder size={14} strokeWidth={1.75} className="shrink-0 text-slate-500" />}
                   <span className="min-w-0 flex-1 truncate font-medium">{groupLabel(shapes, b.id)}</span>
                   <span className="shrink-0 tabular-nums text-slate-400">{b.start + 1}–{b.start + ids.length}</span>
