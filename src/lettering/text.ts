@@ -2,7 +2,8 @@
 // フォント座標は y 上向き・em 単位。ここで mm (y 下向き) に変換する。
 import * as fontkit from 'fontkit'
 import type { Font, FontCollection, PathCommand } from 'fontkit'
-import { flatten, type Anchor, type PathModel, type Vec } from '../canvas/pathModel'
+import { type Anchor, type PathModel, type Vec } from '../canvas/pathModel'
+import { groupContours, makeContour, type Contour } from '../canvas/contours'
 
 export type { Font }
 
@@ -49,19 +50,6 @@ export interface LetteringOptions {
   align: 'left' | 'center' | 'right'
 }
 
-export interface Contour {
-  model: PathModel // closed: true
-  polygon: Vec[] // 包含判定用に折れ線化したもの
-  area: number
-}
-
-export interface GlyphShapes {
-  /** 塗り用: 外形 + 穴 */
-  fills: PathModel[]
-  /** 輪郭用: すべての輪郭 (外形も穴も) */
-  outlines: PathModel[]
-}
-
 export interface LetteringResult {
   fills: PathModel[]
   outlines: PathModel[]
@@ -72,24 +60,6 @@ export interface LetteringResult {
 }
 
 const FLAT_STEP = 0.2 // mm
-
-function signedArea(p: Vec[]): number {
-  let a = 0
-  for (let i = 0; i < p.length; i++) {
-    const q = p[(i + 1) % p.length]
-    a += p[i].x * q.y - q.x * p[i].y
-  }
-  return a / 2
-}
-
-function inside(pt: Vec, poly: Vec[]): boolean {
-  let hit = false
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const a = poly[i], b = poly[j]
-    if (a.y > pt.y !== b.y > pt.y && pt.x < ((b.x - a.x) * (pt.y - a.y)) / (b.y - a.y) + a.x) hit = !hit
-  }
-  return hit
-}
 
 /** パスコマンド列 → 閉じた輪郭 (mm)。tx: フォント座標 → mm */
 function toContours(cmds: PathCommand[], tx: (x: number, y: number) => Vec): Contour[] {
@@ -104,9 +74,7 @@ function toContours(cmds: PathCommand[], tx: (x: number, y: number) => Vec): Con
         cur.pop()
       }
       if (cur.length >= 3 || cur.some((a) => a.hin || a.hout)) {
-        const model: PathModel = { closed: true, anchors: cur }
-        const polygon = flatten(model, FLAT_STEP)
-        out.push({ model, polygon, area: signedArea(polygon) })
+        out.push(makeContour({ closed: true, anchors: cur }, FLAT_STEP))
       }
     }
     cur = []
@@ -144,34 +112,6 @@ function toContours(cmds: PathCommand[], tx: (x: number, y: number) => Vec): Con
   return out.filter((c) => Math.abs(c.area) > 1e-4)
 }
 
-/** 入れ子の深さで外形と穴を判定し、穴を一番近い外形に割り当てる */
-function groupContours(contours: Contour[]): GlyphShapes {
-  const depth = contours.map((c, i) =>
-    contours.reduce((d, o, j) => (j !== i && Math.abs(o.area) > Math.abs(c.area) && inside(c.polygon[0], o.polygon) ? d + 1 : d), 0),
-  )
-  const fills: PathModel[] = []
-  const outerIdx: number[] = []
-  contours.forEach((c, i) => {
-    if (depth[i] % 2 === 0) {
-      outerIdx.push(i)
-      fills.push({ ...c.model, holes: [] })
-    }
-  })
-  contours.forEach((c, i) => {
-    if (depth[i] % 2 === 0) return
-    // 自分を含む外形のうち最も小さいもの
-    let best = -1
-    outerIdx.forEach((oi, k) => {
-      const o = contours[oi]
-      if (depth[oi] === depth[i] - 1 && inside(c.polygon[0], o.polygon) && (best < 0 || Math.abs(o.area) < Math.abs(contours[outerIdx[best]].area))) best = k
-    })
-    if (best >= 0) fills[best].holes!.push(c.polygon)
-  })
-  return {
-    fills: fills.map((f) => (f.holes?.length ? f : { closed: f.closed, anchors: f.anchors })),
-    outlines: contours.map((c) => c.model),
-  }
-}
 
 /** 文字列をレイアウトして図形化する。座標は文字ブロック左上を原点とする mm */
 export function layoutText(font: Font, text: string, opt: LetteringOptions): LetteringResult {

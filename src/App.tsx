@@ -9,6 +9,8 @@ import {
 import { SewingOrderPanel } from './components/SewingOrderPanel'
 import { AutoPunchPanel } from './components/AutoPunchPanel'
 import { PhotoStitchPanel } from './components/PhotoStitchPanel'
+import { SvgImportPanel, type SvgImportOptions } from './components/SvgImportPanel'
+import { parseSvg, svgToShapes } from './svgimport/svg'
 import { ExportPanel } from './components/ExportPanel'
 import { Simulator } from './components/Simulator'
 import { PatchPanel, type BorderOptions, type CutOptions } from './components/PatchPanel'
@@ -326,6 +328,45 @@ export default function App() {
     }
   }
 
+  // SVG 読み込み: 図形化して枠の中央に置く (1 ステップで追加)
+  const importSvg = (text: string, fileName: string, opt: SvgImportOptions) => {
+    try {
+      const res = parseSvg(text)
+      const parts = svgToShapes(res)
+      const pts = parts.flatMap((p) => p.model.anchors)
+      if (!pts.length) throw new Error(res.warnings.join(' / ') || '図形が見つかりませんでした')
+      const xs = pts.map((p) => p.x)
+      const ys = pts.map((p) => p.y)
+      const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+      const w = x1 - x0, h = y1 - y0
+      const k = opt.fit && (w > HOOP.width * 0.95 || h > HOOP.height * 0.95) ? Math.min((HOOP.width * 0.9) / w, (HOOP.height * 0.9) / h) : 1
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
+      const toPx = (v: { x: number; y: number }) => ({
+        x: (HOOP.width / 2 + (v.x - cx) * k) * PX_PER_MM,
+        y: (HOOP.height / 2 + (v.y - cy) * k) * PX_PER_MM,
+      })
+      const added = parts.map((p) => {
+        const base = newShape(mapModel(p.model, toPx))
+        const type = p.kind === 'fill' ? ('fill_tatami' as const) : p.kind
+        return {
+          ...base,
+          type,
+          color: opt.snap ? (nearestThread(p.color, threads)?.hex ?? p.color) : p.color,
+          satin_width: p.satinWidthMm ? Math.max(0.5, p.satinWidthMm * k) : base.satin_width,
+          stitch_length: DEFAULT_LENGTH[type],
+          underlay: type === 'running' ? ('none' as const) : type === 'satin_line' ? ('edge' as const) : base.underlay,
+        }
+      })
+      commit((doc) => [...doc, ...added])
+      setTool('select')
+      const scaled = k < 1 ? ` (${Math.round(k * 100)}% に縮小)` : ''
+      const warn = res.warnings.length ? ` ⚠ ${res.warnings.join(' / ')}` : ''
+      setNotice({ kind: res.warnings.length ? 'error' : 'info', text: `「${fileName}」から ${added.length} 個の図形を追加しました${scaled}${warn}` })
+    } catch (e) {
+      setNotice({ kind: 'error', text: e instanceof Error ? e.message : String(e) })
+    }
+  }
+
   // 2.4 フォトステッチ: 下絵の四隅を枠にした図形を作る
   const createPhoto = async (mode: PhotoOptions['mode'], colors: number) => {
     const ref = canvas.current?.getReference()
@@ -596,6 +637,8 @@ export default function App() {
           <AutoPunchPanel hasReference={hasReference} busy={punch.busy} error={punch.error} lastCount={punch.count} onRun={runAutoPunch} />
           <hr />
           <PhotoStitchPanel hasReference={hasReference} onCreate={(m, c) => void createPhoto(m, c)} />
+          <hr />
+          <SvgImportPanel onImport={importSvg} />
           <hr />
           <SewingOrderPanel
             shapes={shapes}
