@@ -56,14 +56,26 @@ html, body, #root {
   height: 100%;
 }
 
-/* グラデーション (横) */
-.ih-gradient {
-  background: linear-gradient(90deg, #23284f 0%, #403d6e 25%, #826897 50%, #dba29e 75%, #f4c99e 100%);
+/*
+ * メゾチント風のノイズ (粒 約 4px)。SVG の乱流ノイズを閾値で粒にし、白の点として重ねる。
+ * 塗りつぶし面 (タイトルバー・グラデーションのライン) に使う。
+ */
+:root {
+  --ih-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.32' numOctaves='2' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 9 -5.1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.22'/%3E%3C/svg%3E");
 }
 
-/* タイトルバー: 濃いインディゴに斜線 (ハッチング・周期 11px) */
+/* タイトルバー: 濃いインディゴのグラデーション + ノイズ */
 .ih-titlebar {
   background:
-    repeating-linear-gradient(135deg, rgb(255 255 255 / 0.06) 0 1.5px, transparent 1.5px 11px),
+    var(--ih-grain),
     linear-gradient(90deg, #23284f 0%, #2c2f5c 55%, #403d6e 100%);
+  background-size: 180px 180px, auto;
+}
+
+/* グラデーションのラインにも同じ粒をのせる */
+.ih-gradient {
+  background:
+    var(--ih-grain),
+    linear-gradient(90deg, #23284f 0%, #403d6e 25%, #826897 50%, #dba29e 75%, #f4c99e 100%);
+  background-size: 180px 180px, auto;
 }
