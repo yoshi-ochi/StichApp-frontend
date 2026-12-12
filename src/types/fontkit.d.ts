@@ -31,6 +31,9 @@ declare module 'fontkit' {
     capHeight: number
     layout(text: string): GlyphRun
     hasGlyphForCodePoint(codePoint: number): boolean
+    /** 可変フォントの軸 (例: wght)。静的フォントは空 */
+    variationAxes: Record<string, { name: string; min: number; default: number; max: number }>
+    getVariation(settings: Record<string, number>): Font
   }
   export interface FontCollection {
     type: 'TTC' | 'DFont'

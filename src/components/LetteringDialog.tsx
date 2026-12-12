@@ -10,6 +10,7 @@ import {
   type LetteringStitch,
   type TextSource,
 } from '../lettering/text'
+import { BUNDLED_FONTS, loadBundledFont, type BundledFont } from '../lettering/bundled'
 
 export type { LetteringStitch }
 
@@ -137,6 +138,28 @@ export function LetteringDialog({ hoopMm, initial, onInsert, onClose }: Props) {
     }
   }
 
+  const pickBundled = async (b: BundledFont) => {
+    setBusy(`${b.label} を読み込み中…`)
+    setError(null)
+    try {
+      const f = await loadBundledFont(b.file)
+      selectFont(f, { postscriptName: f.postscriptName, label: b.label, origin: 'bundled', fileName: b.file })
+    } catch {
+      setError(`${b.label} を読み込めませんでした`)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  // 編集時: 同梱フォントなら自動で読み込む / 新規で未選択なら先頭の同梱フォント
+  useEffect(() => {
+    if (font) return
+    const want = initial ? (initial.font.origin === 'bundled' ? BUNDLED_FONTS.find((b) => b.file === initial.font.fileName) : undefined) : BUNDLED_FONTS[0]
+    if (want) void pickBundled(want)
+    // 初回のみ
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   /** 編集時: 元のフォントを PC から探して読み込む */
   const reloadOriginal = async () => {
     if (!initial || !window.queryLocalFonts) return
@@ -192,7 +215,25 @@ export function LetteringDialog({ hoopMm, initial, onInsert, onClose }: Props) {
             <section className="space-y-1">
               <h3 className="font-semibold">フォント</h3>
               <p className="truncate text-xs text-slate-600" title={font?.ref.label}>{font ? `選択中: ${font.ref.label}` : '未選択'}</p>
-              {editing && !font && initial && (
+              {(['ja', 'en'] as const).map((lang) => (
+                <div key={lang} className="space-y-1">
+                  <p className="text-xs text-slate-500">{lang === 'ja' ? '内蔵 日本語フォント' : '内蔵 英字フォント'}</p>
+                  <div className="grid grid-cols-2 gap-1">
+                    {BUNDLED_FONTS.filter((b) => b.lang === lang).map((b) => {
+                      const on = font?.ref.origin === 'bundled' && font.ref.fileName === b.file
+                      return (
+                        <button key={b.file} title={`${b.label} (${b.note})`} disabled={!!busy}
+                          className={`truncate rounded border px-2 py-1 text-left text-xs ${on ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-slate-300 hover:bg-slate-100'}`}
+                          onClick={() => void pickBundled(b)}>
+                          <span className="block truncate">{b.label}</span>
+                          <span className="block text-[10px] text-slate-500">{b.note}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              ))}
+              {editing && !font && initial && initial.font.origin !== 'bundled' && (
                 <div className="space-y-1 rounded bg-amber-50 p-2 text-xs text-amber-900">
                   <p>元のフォント「{initial.font.label}」を読み込んでください (フォント本体はプロジェクトに保存されません)。</p>
                   {initial.font.origin === 'local' && window.queryLocalFonts ? (

@@ -22,8 +22,8 @@ export function openFont(data: ArrayBuffer, postscriptName?: string): Font[] {
 export interface FontRef {
   postscriptName: string
   label: string
-  /** local = PC にインストール済み (Local Font Access) / file = ファイルから */
-  origin: 'local' | 'file'
+  /** local = PC にインストール済み (Local Font Access) / file = ファイルから / bundled = アプリ同梱 (fileName に public/fonts のファイル名) */
+  origin: 'local' | 'file' | 'bundled'
   fileName?: string
 }
 

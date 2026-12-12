@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ChevronDown, ChevronUp, Eye, EyeOff, GripVertical } from 'lucide-react'
 import type { ShapeDoc } from '../document'
 import { TYPE_LABEL } from '../labels'
 
@@ -21,8 +22,7 @@ export function SewingOrderPanel({ shapes, selectedId, onSelect, onMove, onToggl
 
   return (
     <section className="space-y-2">
-      <div className="flex items-baseline justify-between">
-        <h2 className="font-semibold">縫い順</h2>
+      <div className="flex items-baseline justify-end">
         <span className="text-xs text-slate-500">色替え {colorChanges} 回</span>
       </div>
       {shapes.length === 0 && <p className="text-xs text-slate-500">図形がありません</p>}
@@ -58,7 +58,7 @@ export function SewingOrderPanel({ shapes, selectedId, onSelect, onMove, onToggl
               s.visible ? '' : 'opacity-50',
             ].join(' ')}
           >
-            <span className="cursor-grab select-none text-slate-400" title="ドラッグで並べ替え">⋮⋮</span>
+            <span className="shrink-0 cursor-grab text-slate-400" title="ドラッグで並べ替え"><GripVertical size={14} strokeWidth={1.75} /></span>
             <span className="w-4 text-right tabular-nums text-slate-500">{i + 1}</span>
             <span className="h-3 w-3 shrink-0 rounded-sm border border-slate-300" style={{ background: s.color }} />
             <span className="flex-1 truncate">{TYPE_LABEL[s.type]}</span>
@@ -71,7 +71,7 @@ export function SewingOrderPanel({ shapes, selectedId, onSelect, onMove, onToggl
                 onMove(i, i - 1)
               }}
             >
-              ↑
+              <ChevronUp size={14} strokeWidth={1.75} />
             </button>
             <button
               className="px-1 text-slate-500 hover:text-slate-900 disabled:opacity-30"
@@ -82,7 +82,7 @@ export function SewingOrderPanel({ shapes, selectedId, onSelect, onMove, onToggl
                 onMove(i, i + 1)
               }}
             >
-              ↓
+              <ChevronDown size={14} strokeWidth={1.75} />
             </button>
             <button
               className="px-1 text-slate-500 hover:text-slate-900"
@@ -93,7 +93,7 @@ export function SewingOrderPanel({ shapes, selectedId, onSelect, onMove, onToggl
                 onToggleVisible(s.id)
               }}
             >
-              {s.visible ? '👁' : '—'}
+              {s.visible ? <Eye size={14} strokeWidth={1.75} /> : <EyeOff size={14} strokeWidth={1.75} />}
             </button>
           </li>
         ))}
