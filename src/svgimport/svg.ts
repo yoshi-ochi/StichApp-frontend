@@ -171,7 +171,7 @@ function shapeToD(el: Element): string | null {
 }
 
 /** パスデータ (変換適用済み) → 3 次ベジェのアンカー列 */
-function toSubpaths(d: string, transforms: string[]): SvgSubpath[] {
+export function toSubpaths(d: string, transforms: string[] = []): SvgSubpath[] {
   let p = svgpath(d)
   for (let i = transforms.length - 1; i >= 0; i--) p = p.transform(transforms[i])
   p = p.abs().unarc().unshort()

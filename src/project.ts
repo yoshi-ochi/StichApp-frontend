@@ -1,5 +1,6 @@
 // プロジェクトファイル (.stich.json): デザイン・画像・下絵の配置を 1 ファイルにまとめる
 import { mapModel, type PathModel } from './canvas/pathModel'
+import { normalizeGroups } from './groups'
 import { PX_PER_MM, imageStore, newShape, type DesignDoc, type ShapeDoc } from './document'
 import type { StitchType } from './types/embroidery'
 
@@ -121,7 +122,8 @@ export function parseProject(text: string): LoadedProject {
     if (shape.type === 'photo' && (!shape.photo || !images[shape.photo.image_id])) {
       warnings.push(`フォトステッチ ${i + 1} の画像がファイルに含まれていません`)
     }
-    shapes.push(shape)
+    // 旧形式: 文字は 1 回の挿入分を 1 グループにする
+    shapes.push(shape.text && !shape.group ? { ...shape, group: shape.text.group } : shape)
   })
 
   let reference: ReferenceState | null = null
@@ -154,7 +156,7 @@ export function parseProject(text: string): LoadedProject {
       ? { width: raw.hoop_mm.width, height: raw.hoop_mm.height }
       : { width: 100, height: 100 },
     px_per_mm: PX_PER_MM,
-    shapes,
+    shapes: normalizeGroups(shapes),
     images,
     reference,
     reference_options: {
