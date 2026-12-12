@@ -24,6 +24,8 @@ export type ShapeMeta = Omit<StitchPath, 'coordinates' | 'holes' | 'closed' | 'p
   photo?: PhotoOptions & { image_id: string }
   /** 文字入れの元情報 (打ち直し編集用) */
   text?: TextMeta
+  /** グループ ID。同じ ID の図形は縫い順で連続し、キャンバスではまとめて選択される */
+  group?: string
 }
 
 /** 画像本体 (data URL)。履歴から参照されうるので削除しない */
@@ -80,7 +82,7 @@ export function newShape(model: PathModel): ShapeDoc {
 
 const toMm = (v: { x: number; y: number }): Point => [v.x / PX_PER_MM, v.y / PX_PER_MM]
 
-export function toStitchPath({ model, visible: _v, photo, text: _t, ...meta }: ShapeDoc): StitchPath {
+export function toStitchPath({ model, visible: _v, photo, text: _t, group: _g, ...meta }: ShapeDoc): StitchPath {
   if (meta.type === 'stitches') {
     // 読み込んだ縫いデータ: 枠の 4 隅と 0..1 の針落ちをそのまま渡す
     return { ...meta, closed: true, coordinates: model.anchors.slice(0, 4).map(toMm), holes: [] }

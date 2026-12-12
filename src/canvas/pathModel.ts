@@ -146,3 +146,56 @@ export function toggleSmooth(m: PathModel, i: number): PathModel {
   }
   return { ...m, anchors }
 }
+
+/** 角丸長方形 (r = 角の半径) */
+export function roundRectModel(x0: number, y0: number, x1: number, y1: number, r: number): PathModel {
+  const k = r * (1 - KAPPA)
+  return {
+    closed: true,
+    anchors: [
+      { x: x0 + r, y: y0, hin: { x: x0 + k, y: y0 } },
+      { x: x1 - r, y: y0, hout: { x: x1 - k, y: y0 } },
+      { x: x1, y: y0 + r, hin: { x: x1, y: y0 + k } },
+      { x: x1, y: y1 - r, hout: { x: x1, y: y1 - k } },
+      { x: x1 - r, y: y1, hin: { x: x1 - k, y: y1 } },
+      { x: x0 + r, y: y1, hout: { x: x0 + k, y: y1 } },
+      { x: x0, y: y1 - r, hin: { x: x0, y: y1 - k } },
+      { x: x0, y: y0 + r, hout: { x: x0, y: y0 + k } },
+    ],
+  }
+}
+
+/** 円弧 (楕円の上半分・開いた線) */
+export function arcModel(x0: number, y0: number, x1: number, y1: number): PathModel {
+  const cx = (x0 + x1) / 2, rx = (x1 - x0) / 2, ry = y1 - y0
+  const kx = rx * KAPPA, ky = ry * KAPPA
+  return {
+    closed: false,
+    anchors: [
+      { x: x0, y: y1, hout: { x: x0, y: y1 - ky } },
+      { x: cx, y: y0, hin: { x: cx - kx, y: y0 }, hout: { x: cx + kx, y: y0 } },
+      { x: x1, y: y1, hin: { x: x1, y: y1 - ky } },
+    ],
+  }
+}
+
+/** 点列を滑らかな曲線 (Catmull-Rom 相当のハンドル) にする。フリーハンド用 */
+export function smoothModel(pts: Vec[], closed: boolean): PathModel {
+  const n = pts.length
+  const at = (i: number) => (closed ? pts[(i + n) % n] : pts[Math.min(n - 1, Math.max(0, i))])
+  return {
+    closed,
+    anchors: pts.map((p, i) => {
+      const a = at(i - 1), b = at(i + 1)
+      const t = { x: (b.x - a.x) / 6, y: (b.y - a.y) / 6 }
+      return { x: p.x, y: p.y, hin: { x: p.x - t.x, y: p.y - t.y }, hout: { x: p.x + t.x, y: p.y + t.y } }
+    }),
+  }
+}
+
+/** 外接矩形 (アンカーとハンドル) */
+export function modelBounds(m: PathModel): { x0: number; y0: number; x1: number; y1: number } {
+  const pts = m.anchors.flatMap((a) => [a, ...(a.hin ? [a.hin] : []), ...(a.hout ? [a.hout] : [])])
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y)
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }
+}
