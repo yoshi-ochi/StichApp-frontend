@@ -7,4 +7,5 @@ export const TYPE_LABEL: Record<StitchType, string> = {
   running: 'ランニング',
   triple_running: 'トリプルランニング',
   photo: 'フォトステッチ',
+  stitches: '縫いデータ (読み込み)',
 }

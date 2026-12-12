@@ -3,6 +3,7 @@ import type {
   AnalysisResponse,
   AutoPunchOptions,
   AutoPunchResponse,
+  ImportPesResponse,
   ExportRequest,
   CutlineRequest,
   CutlineResponse,
@@ -58,6 +59,11 @@ export const api = {
     request<PlanResponse>('/api/export/plan', { method: 'POST', body: JSON.stringify(body) }),
   exportPes: (body: ExportRequest) =>
     request<ExportResponse>('/api/export/pes', { method: 'POST', body: JSON.stringify(body) }),
+  importPes: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return upload<ImportPesResponse>('/api/import/pes', form)
+  },
   autopunch: (file: File, mmPerPx: number, opt: AutoPunchOptions) => {
     const form = new FormData()
     form.append('file', file)

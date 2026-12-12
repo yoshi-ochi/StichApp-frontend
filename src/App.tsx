@@ -232,6 +232,7 @@ export default function App() {
   const isFill = selected ? FILL_TYPES.includes(selected.type) : false
   const isSatinLine = selected?.type === 'satin_line'
   const isPhoto = selected?.type === 'photo'
+  const isStitches = selected?.type === 'stitches'
 
   // ---- ドキュメント操作 (すべて履歴に積む) ----
   const update = (patch: Partial<ShapeMeta>) => {
@@ -329,6 +330,37 @@ export default function App() {
   }
 
   // SVG 読み込み: 図形化して枠の中央に置く (1 ステップで追加)
+  // PES / PEC 読み込み: 縫いデータの枠を枠の中央に置く (1 ステップで追加)
+  const pesInput = useRef<HTMLInputElement>(null)
+  const importPes = async (file: File) => {
+    try {
+      const res = await api.importPes(file)
+      const w = Math.max(res.width_mm, 0.1)
+      const h = Math.max(res.height_mm, 0.1)
+      const x0 = (HOOP.width - w) / 2, y0 = (HOOP.height - h) / 2
+      const corners = [[x0, y0], [x0 + w, y0], [x0 + w, y0 + h], [x0, y0 + h]].map(([x, y]) => ({ x: x * PX_PER_MM, y: y * PX_PER_MM }))
+      const base = newShape({ closed: true, anchors: corners })
+      const shape = {
+        ...base,
+        type: 'stitches' as const,
+        color: res.threads[0]?.color ?? '#000000',
+        underlay: 'none' as const,
+        stitch_length: DEFAULT_LENGTH.stitches,
+        stitch_blocks: res.blocks.map((b) => ({ color: b.color, points: b.points.map(([x, y]) => [x / w, y / h] as [number, number]) })),
+      }
+      commit((doc) => [...doc, shape])
+      setTool('select')
+      setSelectedId(shape.id)
+      const big = w > HOOP.width || h > HOOP.height ? ` ⚠ 枠 (${HOOP.width}×${HOOP.height}mm) より大きい図案です` : ''
+      setNotice({
+        kind: big ? 'error' : 'info',
+        text: `「${file.name}」(PES ${res.version}) を読み込みました: ${w.toFixed(1)}×${h.toFixed(1)}mm・${res.stitch_count.toLocaleString()} 針・${res.threads.length} 色${big}`,
+      })
+    } catch (e) {
+      setNotice({ kind: 'error', text: e instanceof Error ? e.message : String(e) })
+    }
+  }
+
   const importSvg = (text: string, fileName: string, opt: SvgImportOptions) => {
     try {
       const res = parseSvg(text)
@@ -640,6 +672,20 @@ export default function App() {
           <hr />
           <SvgImportPanel onImport={importSvg} />
           <hr />
+          <section className="space-y-2">
+            <h2 className="font-semibold">PES 読み込み</h2>
+            <button className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100" onClick={() => pesInput.current?.click()}>
+              PES / PEC ファイルを開く
+            </button>
+            <input ref={pesInput} type="file" accept=".pes,.pec" className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                e.target.value = ''
+                if (f) void importPes(f)
+              }} />
+            <p className="text-xs text-slate-500">既存の刺繍データを縫いデータとして追加します。シミュレーション・糸量の計算・v6 での書き出しに使えます。</p>
+          </section>
+          <hr />
           <SewingOrderPanel
             shapes={shapes}
             selectedId={selectedId}
@@ -687,12 +733,22 @@ export default function App() {
                     const type = e.target.value as StitchType
                     update({ type, stitch_length: DEFAULT_LENGTH[type] })
                   }}>
-                  {(isPhoto ? (['photo'] as StitchType[]) : isClosed ? CLOSED_TYPES : OPEN_TYPES).map((t) => (
+                  {(isPhoto ? (['photo'] as StitchType[]) : isStitches ? (['stitches'] as StitchType[]) : isClosed ? CLOSED_TYPES : OPEN_TYPES).map((t) => (
                     <option key={t} value={t}>{TYPE_LABEL[t]}</option>
                   ))}
                 </select>
               </label>
               {isPhoto && selected.photo && <PhotoFields photo={selected.photo} onChange={updatePhoto} />}
+              {isStitches && selected.stitch_blocks && (
+                <div className="space-y-1 text-xs text-slate-600">
+                  <p>針数 {selected.stitch_blocks.reduce((n, b) => n + Math.max(0, b.points.length - 1), 0).toLocaleString()}・枠で移動・拡大・回転できます</p>
+                  <div className="flex flex-wrap gap-1">
+                    {[...new Set(selected.stitch_blocks.map((b) => b.color))].map((c) => (
+                      <span key={c} className="h-4 w-4 rounded-sm border border-slate-300" style={{ background: c }} title={c} />
+                    ))}
+                  </div>
+                </div>
+              )}
               {selected.type === 'fill_satin' && (
                 <label className="flex items-center gap-2">
                   <input type="checkbox" checked={selected.auto_angle} onChange={(e) => update({ auto_angle: e.target.checked })} />
@@ -718,10 +774,10 @@ export default function App() {
                   </label>
                 </>
               )}
-              {!isSatinLine && !isPhoto && (
+              {!isSatinLine && !isPhoto && !isStitches && (
                 <NumField label={selected.type === 'fill_satin' ? '最大針目長 / 分割 (mm)' : '針目の長さ (mm)'} value={selected.stitch_length} step={0.1} onChange={(v) => update({ stitch_length: v })} />
               )}
-              {!(isPhoto && selected.photo?.mode === 'color') && (
+              {!(isPhoto && selected.photo?.mode === 'color') && !isStitches && (
                 <>
                   <label className="flex items-center gap-2">
                     糸色 <input type="color" value={selected.color} onChange={(e) => update({ color: e.target.value })} />

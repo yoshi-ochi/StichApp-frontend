@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react'
 import { ActiveSelection, Canvas, FabricImage, FabricObject, Group, Path, Point as FPoint, Polyline, Rect, filters, util, type TPointerEventInfo } from 'fabric'
-import type { Heatmap, Point, StitchBlock } from '../types/embroidery'
+import type { Heatmap, Point, StitchBlock, StitchDataBlock } from '../types/embroidery'
 import { ellipseModel, polygonModel, rectModel, toSvgPath, type Anchor, type PathModel, type Vec } from '../canvas/pathModel'
 import { createShape, currentModel, isShape, replaceShape, shapeStyle, type ShapeObject } from '../canvas/shapes'
 import { NodeEditor, isControl } from '../canvas/nodeEditor'
@@ -77,6 +77,8 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
   const refDataUrl = useRef<string | null>(null)
   const stitchLayer = useRef<Group | null>(null)
   const cutLayer = useRef<Group | null>(null)
+  // 読み込んだ縫いデータの縫い目表示 (図形 id → 作ったときの枠と表示)
+  const stitchPreviews = useRef(new Map<string, { model: PathModel; group: Group }>())
   const analysisLayer = useRef<Group | null>(null)
   // イベントハンドラから最新の props を参照するための ref
   const latest = useRef({ tool, sides, onCreate, onGeometry, onSelect })
@@ -322,11 +324,32 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedId, tool, sides,
         o = createShape(s.id, s.model, s.color)
         canvas.add(o)
       }
-      o.set({ ...shapeStyle(isFilled(s), s.color), visible: s.visible, strokeDashArray: s.type === 'photo' ? [8, 4] : null })
-      o.stichNoEdit = s.type === 'photo'
+      const framed = s.type === 'photo' || s.type === 'stitches'
+      o.set({ ...shapeStyle(isFilled(s), s.color), visible: s.visible, strokeDashArray: framed ? [8, 4] : null })
+      o.stichNoEdit = framed
       if (editor.target !== o) o.set({ selectable: interactive && s.visible, evented: interactive && s.visible })
       if (!s.visible && canvas.getActiveObject() === o) canvas.discardActiveObject()
       canvas.bringObjectToFront(o)
+      // 読み込んだ縫いデータは枠の中に縫い目を表示する (枠の形が変わったときだけ作り直す)
+      const prev = stitchPreviews.current.get(s.id)
+      if (s.type === 'stitches' && s.visible && s.stitch_blocks) {
+        if (!prev || prev.model !== s.model) {
+          if (prev) canvas.remove(prev.group)
+          const group = stitchDataPreview(s.model, s.stitch_blocks)
+          stitchPreviews.current.set(s.id, { model: s.model, group })
+          canvas.add(group)
+        }
+        canvas.bringObjectToFront(stitchPreviews.current.get(s.id)!.group)
+      } else if (prev) {
+        canvas.remove(prev.group)
+        stitchPreviews.current.delete(s.id)
+      }
+    }
+    for (const [id, p] of stitchPreviews.current) {
+      if (!wanted.has(id)) {
+        canvas.remove(p.group)
+        stitchPreviews.current.delete(id)
+      }
     }
     if (stitchLayer.current) canvas.bringObjectToFront(stitchLayer.current)
     editor.raise()
@@ -572,4 +595,14 @@ function heatmapImage(h: Heatmap): FabricImage {
     scaleY: scale,
     imageSmoothing: false,
   })
+}
+
+/** 読み込んだ縫いデータ (枠に対する 0..1) を枠の 4 隅 (左上・右上・右下・左下) に写して描く */
+function stitchDataPreview(model: PathModel, blocks: StitchDataBlock[]): Group {
+  const [tl, tr, , bl] = model.anchors
+  const map = ([u, v]: Point) => ({ x: tl.x + u * (tr.x - tl.x) + v * (bl.x - tl.x), y: tl.y + u * (tr.y - tl.y) + v * (bl.y - tl.y) })
+  const lines = blocks
+    .filter((b) => b.points.length > 1)
+    .map((b) => new Polyline(b.points.map(map), { fill: 'transparent', stroke: b.color, strokeWidth: 1, objectCaching: false }))
+  return new Group(lines, { selectable: false, evented: false })
 }
