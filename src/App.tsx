@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   EmbroideryCanvas,
   type CanvasHandle,
@@ -39,6 +39,11 @@ import {
   type ShapeDoc,
   type ShapeMeta,
 } from './document'
+import {
+  Activity, Circle, Download, Eraser, FileInput, FilePlus2, FolderOpen, Hexagon, Image as ImageIcon, ListOrdered,
+  MousePointer2, PanelRightClose, PenTool, Play, Redo2, Save, Shield, SlidersHorizontal, Sparkles, Square, Star,
+  Trash2, Type, Undo2, X,
+} from 'lucide-react'
 import { mapModel, type PathModel } from './canvas/pathModel'
 import { PROJECT_EXT, downloadProject, parseProject, serializeProject, type ProjectFile } from './project'
 import { clearAutosave, loadAutosave, writeAutosave } from './autosave'
@@ -65,13 +70,24 @@ const UNDERLAY_LABEL: Record<Underlay, string> = {
   edge_fill: '輪郭ラン + 充填',
 }
 
-const TOOLS: { id: Tool; label: string; hint: string }[] = [
-  { id: 'select', label: '選択', hint: 'ダブルクリックでノード編集 (アンカーのダブルクリックで角/スムーズ切替・Delete で削除・Esc で終了)' },
-  { id: 'pen', label: 'ペン', hint: 'クリックで角・ドラッグで曲線 / 始点クリックで領域・ダブルクリックか Enter でライン確定 / Ctrl+Z で1点戻す / Esc で取消' },
-  { id: 'rect', label: '四角', hint: 'ドラッグで作成 (Shift で正方形)' },
-  { id: 'ellipse', label: '円', hint: 'ドラッグで作成 (Shift で正円)' },
-  { id: 'star', label: '星', hint: '中心からドラッグで作成' },
-  { id: 'polygon', label: '多角形', hint: '中心からドラッグで作成' },
+const TOOLS: { id: Tool; label: string; icon: typeof Square; hint: string }[] = [
+  { id: 'select', icon: MousePointer2, label: '選択', hint: 'ダブルクリックでノード編集 (アンカーのダブルクリックで角/スムーズ切替・Delete で削除・Esc で終了)' },
+  { id: 'pen', icon: PenTool, label: 'ペン', hint: 'クリックで角・ドラッグで曲線 / 始点クリックで領域・ダブルクリックか Enter でライン確定 / Ctrl+Z で1点戻す / Esc で取消' },
+  { id: 'rect', icon: Square, label: '四角', hint: 'ドラッグで作成 (Shift で正方形)' },
+  { id: 'ellipse', icon: Circle, label: '円', hint: 'ドラッグで作成 (Shift で正円)' },
+  { id: 'star', icon: Star, label: '星', hint: '中心からドラッグで作成' },
+  { id: 'polygon', icon: Hexagon, label: '多角形', hint: '中心からドラッグで作成' },
+]
+
+type TabId = 'props' | 'order' | 'reference' | 'import' | 'stitch' | 'patch' | 'export'
+const TABS: { id: TabId; label: string; title: string; icon: typeof Square }[] = [
+  { id: 'props', label: '属性', title: 'ステッチ属性', icon: SlidersHorizontal },
+  { id: 'order', label: '縫い順', title: '縫い順', icon: ListOrdered },
+  { id: 'reference', label: '下絵', title: '下絵・オートパンチ・写真', icon: ImageIcon },
+  { id: 'import', label: '読込', title: 'SVG / PES 読み込み', icon: FileInput },
+  { id: 'stitch', label: '生成', title: 'ステッチ生成・解析', icon: Activity },
+  { id: 'patch', label: 'ワッペン', title: 'ワッペン', icon: Shield },
+  { id: 'export', label: '書出', title: '書き出し', icon: Download },
 ]
 
 const btn = 'shrink-0 whitespace-nowrap rounded px-3 py-1.5 text-sm border border-slate-300 hover:bg-slate-100 disabled:opacity-40'
@@ -95,6 +111,12 @@ export default function App() {
   const [autosaveReady, setAutosaveReady] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const [tool, setTool] = useState<Tool>('select')
+  const [tab, setTab] = useState<TabId>('props')
+  const [panelOpen, setPanelOpen] = useState(true)
+  const openTab = (id: TabId) => {
+    setTab(id)
+    setPanelOpen(true)
+  }
   const [sides, setSides] = useState(5)
   const [reference, setReference] = useState<ReferenceOptions>({ opacity: 0.5, locked: true, grayscale: false, invert: false })
   const [rawSelectedId, setSelectedId] = useState<string | null>(null)
@@ -571,43 +593,44 @@ export default function App() {
     }
   }
 
+  const hasVisible = shapes.some((s) => s.visible)
+  const activeTool = TOOLS.find((t) => t.id === tool)
+  const selectShape = (id: string | null) => {
+    setSelectedId(id)
+    if (id && tab !== 'order') openTab('props')
+  }
+
   return (
     <div className="flex h-full flex-col bg-slate-50 text-slate-800">
-      <header className="flex items-center gap-2 border-b bg-white px-4 py-2">
+      {/* 上部ツールバー: ファイル・履歴・生成 */}
+      <header className="flex items-center gap-1 overflow-x-auto border-b bg-white px-3 py-1.5">
         <h1 className="mr-2 shrink-0 font-semibold">StichApp</h1>
         <input value={projectName} maxLength={64} aria-label="プロジェクト名" title="プロジェクト名 (保存ファイル名・PES のデザイン名)"
-          className="w-36 shrink-0 rounded border px-2 py-1 text-sm" onChange={(e) => setProjectName(e.target.value)} />
+          className="w-36 shrink-0 rounded border border-slate-300 px-2 py-1 text-sm" onChange={(e) => setProjectName(e.target.value)} />
         <span className={`w-3 text-center text-blue-600 ${dirty ? '' : 'invisible'}`} title="未保存の変更があります">●</span>
-        <button className={btn} onClick={() => void newProject()} title="新規">新規</button>
-        <button className={btn} onClick={() => confirmDiscard() && fileInput.current?.click()} title="開く (Ctrl+O)">開く</button>
-        <button className={btn} onClick={saveProject} title="保存 (Ctrl+S)">保存</button>
+        <IconBtn icon={FilePlus2} label="新規" onClick={() => void newProject()} />
+        <IconBtn icon={FolderOpen} label="開く" shortcut="Ctrl+O" onClick={() => confirmDiscard() && fileInput.current?.click()} />
+        <IconBtn icon={Save} label="保存" shortcut="Ctrl+S" onClick={saveProject} />
         <input ref={fileInput} type="file" accept={`${PROJECT_EXT},.json,application/json`} className="hidden"
           onChange={(e) => {
             const f = e.target.files?.[0]
             e.target.value = ''
             if (f) void openProjectFile(f)
           }} />
-        <span className="mx-1 h-6 border-l" />
-        <button className={btn} disabled={!canUndo} onClick={undo} title="元に戻す (Ctrl+Z)">↶</button>
-        <button className={btn} disabled={!canRedo} onClick={redo} title="やり直し (Ctrl+Y / Ctrl+Shift+Z)">↷</button>
-        <span className="mx-1 h-6 border-l" />
-        {TOOLS.map((t) => (
-          <button key={t.id} className={tool === t.id ? btnOn : btn} onClick={() => setTool(t.id)}>{t.label}</button>
-        ))}
-        <button className={btn} onClick={() => setLettering({})} title="文字入れ">文字</button>
-        {(tool === 'star' || tool === 'polygon') && (
-          <label className="ml-1 text-xs">
-            頂点数
-            <input type="number" min={3} max={24} value={sides} className="ml-1 w-14 rounded border p-1"
-              onChange={(e) => setSides(Math.min(24, Math.max(3, Number(e.target.value) || 3)))} />
-          </label>
-        )}
-        <span className="ml-2 truncate text-xs text-slate-500">{TOOLS.find((t) => t.id === tool)?.hint}</span>
-        <span className="ml-auto shrink-0 text-xs">
-          API:{' '}
-          <span className={backend === 'ok' ? 'text-green-600' : backend === 'down' ? 'text-red-600' : 'text-slate-400'}>
-            {backend === 'ok' ? '接続OK' : backend === 'down' ? '未接続' : '確認中'}
-          </span>
+        <Divider />
+        <IconBtn icon={Undo2} label="元に戻す" shortcut="Ctrl+Z" disabled={!canUndo} onClick={undo} />
+        <IconBtn icon={Redo2} label="やり直し" shortcut="Ctrl+Y" disabled={!canRedo} onClick={redo} />
+        <Divider />
+        <TextIconBtn icon={Sparkles} primary disabled={busy || !hasVisible} onClick={() => { openTab('stitch'); void generate() }}>
+          {busy ? '演算中…' : 'ステッチ生成'}
+        </TextIconBtn>
+        <TextIconBtn icon={Play} disabled={simBusy || !hasVisible} onClick={() => void openSimulator()}>
+          {simBusy ? '準備中…' : 'シミュレーション'}
+        </TextIconBtn>
+        <IconBtn icon={Eraser} label="プレビュー消去" onClick={() => { canvas.current?.clearStitches(); setResult(null) }} />
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs text-slate-500" title="バックエンド API の接続状態">
+          <span className={`h-2 w-2 rounded-full ${backend === 'ok' ? 'bg-green-500' : backend === 'down' ? 'bg-red-500' : 'bg-slate-300'}`} />
+          {backend === 'ok' ? 'API 接続OK' : backend === 'down' ? 'API 未接続' : 'API 確認中'}
         </span>
       </header>
       {restoreOffer && (
@@ -632,211 +655,270 @@ export default function App() {
       {notice && (
         <div className={`flex items-center gap-2 border-b px-4 py-1.5 text-xs ${notice.kind === 'error' ? 'bg-amber-50 text-amber-900' : 'bg-emerald-50 text-emerald-900'}`}>
           <span className="flex-1">{notice.text}</span>
-          <button className="px-1" onClick={() => setNotice(null)} aria-label="閉じる">×</button>
+          <button className="px-1" onClick={() => setNotice(null)} aria-label="閉じる"><X size={14} /></button>
         </div>
       )}
 
       <div className="flex min-h-0 flex-1">
-        {/* 左: 下絵管理 (2.1) + 縫い順 */}
-        <aside className="w-64 space-y-3 overflow-y-auto border-r bg-white p-4 text-sm">
-          <h2 className="font-semibold">下絵</h2>
-          <p className="truncate text-xs text-slate-600" title={refName ?? ''}>{refName ? `現在: ${refName}` : '下絵なし'}</p>
-          <input
-            type="file"
-            accept="image/png,image/jpeg,image/svg+xml"
-            className="w-full text-xs"
-            onChange={(e) => {
-              const f = e.target.files?.[0]
-              e.target.value = ''
-              if (f) void canvas.current?.loadReference(f).then(() => {
-                setRefName(f.name)
-                setRefVersion((v) => v + 1)
-              })
-            }}
-          />
-          <label className="block">
-            不透明度 {reference.opacity.toFixed(2)}
-            <input type="range" min={0} max={1} step={0.05} value={reference.opacity} className="w-full"
-              onChange={(e) => setReference({ ...reference, opacity: Number(e.target.value) })} />
-          </label>
-          {([['locked', '位置・サイズロック'], ['grayscale', 'グレースケール'], ['invert', '反転']] as const).map(([k, label]) => (
-            <label key={k} className="flex items-center gap-2">
-              <input type="checkbox" checked={reference[k]} onChange={(e) => setReference({ ...reference, [k]: e.target.checked })} />
-              {label}
-            </label>
+        {/* 左: 描画ツール */}
+        <nav className="flex w-16 shrink-0 flex-col items-center gap-1 border-r bg-white py-2" aria-label="描画ツール">
+          {TOOLS.map((t) => (
+            <RailBtn key={t.id} icon={t.icon} label={t.label} active={tool === t.id} onClick={() => setTool(t.id)} />
           ))}
-          <hr />
-          <AutoPunchPanel hasReference={hasReference} busy={punch.busy} error={punch.error} lastCount={punch.count} onRun={runAutoPunch} />
-          <hr />
-          <PhotoStitchPanel hasReference={hasReference} onCreate={(m, c) => void createPhoto(m, c)} />
-          <hr />
-          <SvgImportPanel onImport={importSvg} />
-          <hr />
-          <section className="space-y-2">
-            <h2 className="font-semibold">PES 読み込み</h2>
-            <button className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100" onClick={() => pesInput.current?.click()}>
-              PES / PEC ファイルを開く
-            </button>
-            <input ref={pesInput} type="file" accept=".pes,.pec" className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0]
-                e.target.value = ''
-                if (f) void importPes(f)
-              }} />
-            <p className="text-xs text-slate-500">既存の刺繍データを縫いデータとして追加します。シミュレーション・糸量の計算・v6 での書き出しに使えます。</p>
-          </section>
-          <hr />
-          <SewingOrderPanel
-            shapes={shapes}
-            selectedId={selectedId}
-            onSelect={(id) => {
-              setTool('select')
-              setSelectedId(id)
-            }}
-            onMove={move}
-            onToggleVisible={toggleVisible}
-          />
-        </aside>
+          <span className="my-1 w-8 border-t" />
+          <RailBtn icon={Type} label="文字" onClick={() => setLettering({})} />
+        </nav>
 
-        {/* 中央: キャンバス */}
-        <main className="flex flex-1 items-center justify-center overflow-auto p-6">
-          <EmbroideryCanvas
-            ref={canvas}
-            hoopMm={HOOP}
-            shapes={shapes}
-            selectedId={selectedId}
-            tool={tool}
-            sides={sides}
-            reference={reference}
-            onCreate={create}
-            onGeometry={applyGeometry}
-            onSelect={setSelectedId}
-          />
-        </main>
-
-        {/* 右: ステッチ属性 (2.3) */}
-        <aside className="w-72 space-y-3 overflow-y-auto border-l bg-white p-4 text-sm">
-          <h2 className="font-semibold">ステッチ属性</h2>
-          {!selected && <p className="text-slate-500">図形を選択してください ({shapes.length} 個)</p>}
-          {selected && (
-            <>
-              <p className="text-xs text-slate-500">{selected.id}</p>
-              {selected.text && (
-                <button className={`${btnOn} w-full`} onClick={() => setLettering({ group: selected.text!.group, initial: selected.text!.source })}>
-                  文字「{selected.text.source.text.split('\n').join(' ').slice(0, 12)}」を編集…
-                </button>
-              )}
-              <label className="block">
-                縫い種
-                <select className="mt-1 w-full rounded border p-1" value={selected.type}
-                  onChange={(e) => {
-                    const type = e.target.value as StitchType
-                    update({ type, stitch_length: DEFAULT_LENGTH[type] })
-                  }}>
-                  {(isPhoto ? (['photo'] as StitchType[]) : isStitches ? (['stitches'] as StitchType[]) : isClosed ? CLOSED_TYPES : OPEN_TYPES).map((t) => (
-                    <option key={t} value={t}>{TYPE_LABEL[t]}</option>
-                  ))}
-                </select>
+        {/* 中央: ツールオプション + キャンバス */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex h-9 shrink-0 items-center gap-3 border-b bg-white px-3 text-xs">
+            {activeTool && <span className="flex shrink-0 items-center gap-1 font-medium"><activeTool.icon size={14} strokeWidth={1.75} />{activeTool.label}</span>}
+            {(tool === 'star' || tool === 'polygon') && (
+              <label className="flex shrink-0 items-center gap-1">
+                頂点数
+                <input type="number" min={3} max={24} value={sides} className="w-14 rounded border border-slate-300 px-1 py-0.5"
+                  onChange={(e) => setSides(Math.min(24, Math.max(3, Number(e.target.value) || 3)))} />
               </label>
-              {isPhoto && selected.photo && <PhotoFields photo={selected.photo} onChange={updatePhoto} />}
-              {isStitches && selected.stitch_blocks && (
-                <div className="space-y-1 text-xs text-slate-600">
-                  <p>針数 {selected.stitch_blocks.reduce((n, b) => n + Math.max(0, b.points.length - 1), 0).toLocaleString()}・枠で移動・拡大・回転できます</p>
-                  <div className="flex flex-wrap gap-1">
-                    {[...new Set(selected.stitch_blocks.map((b) => b.color))].map((c) => (
-                      <span key={c} className="h-4 w-4 rounded-sm border border-slate-300" style={{ background: c }} title={c} />
-                    ))}
-                  </div>
-                </div>
-              )}
-              {selected.type === 'fill_satin' && (
-                <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={selected.auto_angle} onChange={(e) => update({ auto_angle: e.target.checked })} />
-                  線の流れに沿う (自動角度・文字向き)
-                </label>
-              )}
-              {isFill && !(selected.type === 'fill_satin' && selected.auto_angle) && (
-                <NumField label="角度 (°)" value={selected.angle} step={5} onChange={(v) => update({ angle: v })} />
-              )}
-              {isSatinLine && <NumField label="サテン幅 (mm)" value={selected.satin_width} step={0.1} onChange={(v) => update({ satin_width: v })} />}
-              {(isFill || isSatinLine) && (
-                <>
-                  <NumField label={isSatinLine ? '密度 / 針目間隔 (mm)' : '密度 / 行間隔 (mm)'} value={selected.density} step={0.05} onChange={(v) => update({ density: v })} />
-                  <NumField label="プルコンペンセーション (mm)" value={selected.pull_compensation} step={0.05} onChange={(v) => update({ pull_compensation: v })} />
-                  <label className="block">
-                    下縫い
-                    <select className="mt-1 w-full rounded border p-1" value={selected.underlay}
-                      onChange={(e) => update({ underlay: e.target.value as Underlay })}>
-                      {(isSatinLine ? (['none', 'edge'] as Underlay[]) : (Object.keys(UNDERLAY_LABEL) as Underlay[])).map((u) => (
-                        <option key={u} value={u}>{isSatinLine && u === 'edge' ? '中心ラン' : UNDERLAY_LABEL[u]}</option>
-                      ))}
-                    </select>
-                  </label>
-                </>
-              )}
-              {!isSatinLine && !isPhoto && !isStitches && (
-                <NumField label={selected.type === 'fill_satin' ? '最大針目長 / 分割 (mm)' : '針目の長さ (mm)'} value={selected.stitch_length} step={0.1} onChange={(v) => update({ stitch_length: v })} />
-              )}
-              {!(isPhoto && selected.photo?.mode === 'color') && !isStitches && (
-                <>
-                  <label className="flex items-center gap-2">
-                    糸色 <input type="color" value={selected.color} onChange={(e) => update({ color: e.target.value })} />
-                  </label>
-                  <ThreadPicker color={selected.color} threads={threads} onPick={(hex) => update({ color: hex })} />
-                </>
-              )}
-              <button className={btn} onClick={() => remove(selected.id)}>削除</button>
-            </>
-          )}
+            )}
+            <span className="truncate text-slate-500" title={activeTool?.hint}>{activeTool?.hint}</span>
+          </div>
+          <main className="flex flex-1 items-center justify-center overflow-auto p-6">
+            <EmbroideryCanvas
+              ref={canvas}
+              hoopMm={HOOP}
+              shapes={shapes}
+              selectedId={selectedId}
+              tool={tool}
+              sides={sides}
+              reference={reference}
+              onCreate={create}
+              onGeometry={applyGeometry}
+              onSelect={selectShape}
+            />
+          </main>
+        </div>
 
-          <hr />
-          <button className={`${btnOn} w-full`} disabled={busy || !shapes.some((s) => s.visible)} onClick={generate}>
-            {busy ? '演算中…' : 'ステッチ生成'}
-          </button>
-          <button className={`${btn} w-full`} disabled={simBusy || !shapes.some((s) => s.visible)} onClick={() => void openSimulator()}>
-            {simBusy ? '準備中…' : '▶ 縫製シミュレーション'}
-          </button>
-          <button className={`${btn} w-full`} onClick={() => { canvas.current?.clearStitches(); setResult(null) }}>
-            プレビュー消去
-          </button>
-          {error && <p className="break-all text-xs text-red-600">{error}</p>}
-          {result && (
-            <dl className="grid grid-cols-2 gap-1 text-xs">
-              <dt>針数</dt><dd>{result.stats.stitch_count.toLocaleString()}</dd>
-              <dt>上糸</dt><dd>{result.stats.thread_length_m.toFixed(1)} m</dd>
-              <dt>下糸</dt><dd>{result.stats.bobbin_length_m.toFixed(1)} m</dd>
-              <dt>縫製時間</dt><dd>約 {result.stats.estimated_minutes.toFixed(1)} 分</dd>
-            </dl>
-          )}
-          <hr />
-          <AnalysisPanel
-            disabled={!shapes.some((s) => s.visible)}
-            result={analysisState?.res ?? null}
-            stale={!!analysisState && !analysisValid}
-            overlay={overlay}
-            onOverlayChange={setOverlay}
-            onRun={runAnalysis}
-            onSelectShape={(id) => {
-              setTool('select')
-              setSelectedId(id)
-            }}
-            onApply={applyPull}
-          />
-          <hr />
-          <PatchPanel
-            name={projectName}
-            disabled={!shapes.some((s) => s.visible)}
-            cut={cut}
-            onCompute={computeCut}
-            onAddBorder={addBorder}
-          />
-          <hr />
-          <ExportPanel
-            name={projectName}
-            disabled={!shapes.some((s) => s.visible)}
-            onExport={(name, version) => api.exportPes({ ...exportRequest(name), version })}
-          />
-        </aside>
+        {/* 右: 詳細設定タブ */}
+        {panelOpen && (
+          <aside className="flex w-72 shrink-0 flex-col border-l bg-white text-sm">
+            <div className="flex h-9 shrink-0 items-center justify-between border-b px-4">
+              <h2 className="font-semibold">{TABS.find((t) => t.id === tab)?.title}</h2>
+              <button className="rounded p-1 text-slate-500 hover:bg-slate-100" onClick={() => setPanelOpen(false)} title="パネルを閉じる" aria-label="パネルを閉じる">
+                <PanelRightClose size={16} strokeWidth={1.75} />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+              {tab === 'props' && (
+                <>
+                  {!selected && <p className="text-slate-500">図形を選択してください ({shapes.length} 個)</p>}
+                  {selected && (
+                    <>
+                      <p className="text-xs text-slate-500">{selected.id}</p>
+                      {selected.text && (
+                        <button className={`${btnOn} w-full`} onClick={() => setLettering({ group: selected.text!.group, initial: selected.text!.source })}>
+                          文字「{selected.text.source.text.split('\n').join(' ').slice(0, 12)}」を編集…
+                        </button>
+                      )}
+                      <label className="block">
+                        縫い種
+                        <select className="mt-1 w-full rounded border p-1" value={selected.type}
+                          onChange={(e) => {
+                            const type = e.target.value as StitchType
+                            update({ type, stitch_length: DEFAULT_LENGTH[type] })
+                          }}>
+                          {(isPhoto ? (['photo'] as StitchType[]) : isStitches ? (['stitches'] as StitchType[]) : isClosed ? CLOSED_TYPES : OPEN_TYPES).map((t) => (
+                            <option key={t} value={t}>{TYPE_LABEL[t]}</option>
+                          ))}
+                        </select>
+                      </label>
+                      {isPhoto && selected.photo && <PhotoFields photo={selected.photo} onChange={updatePhoto} />}
+                      {isStitches && selected.stitch_blocks && (
+                        <div className="space-y-1 text-xs text-slate-600">
+                          <p>針数 {selected.stitch_blocks.reduce((n, b) => n + Math.max(0, b.points.length - 1), 0).toLocaleString()}・枠で移動・拡大・回転できます</p>
+                          <div className="flex flex-wrap gap-1">
+                            {[...new Set(selected.stitch_blocks.map((b) => b.color))].map((c) => (
+                              <span key={c} className="h-4 w-4 rounded-sm border border-slate-300" style={{ background: c }} title={c} />
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {selected.type === 'fill_satin' && (
+                        <label className="flex items-center gap-2">
+                          <input type="checkbox" checked={selected.auto_angle} onChange={(e) => update({ auto_angle: e.target.checked })} />
+                          線の流れに沿う (自動角度・文字向き)
+                        </label>
+                      )}
+                      {isFill && !(selected.type === 'fill_satin' && selected.auto_angle) && (
+                        <NumField label="角度 (°)" value={selected.angle} step={5} onChange={(v) => update({ angle: v })} />
+                      )}
+                      {isSatinLine && <NumField label="サテン幅 (mm)" value={selected.satin_width} step={0.1} onChange={(v) => update({ satin_width: v })} />}
+                      {(isFill || isSatinLine) && (
+                        <>
+                          <NumField label={isSatinLine ? '密度 / 針目間隔 (mm)' : '密度 / 行間隔 (mm)'} value={selected.density} step={0.05} onChange={(v) => update({ density: v })} />
+                          <NumField label="プルコンペンセーション (mm)" value={selected.pull_compensation} step={0.05} onChange={(v) => update({ pull_compensation: v })} />
+                          <label className="block">
+                            下縫い
+                            <select className="mt-1 w-full rounded border p-1" value={selected.underlay}
+                              onChange={(e) => update({ underlay: e.target.value as Underlay })}>
+                              {(isSatinLine ? (['none', 'edge'] as Underlay[]) : (Object.keys(UNDERLAY_LABEL) as Underlay[])).map((u) => (
+                                <option key={u} value={u}>{isSatinLine && u === 'edge' ? '中心ラン' : UNDERLAY_LABEL[u]}</option>
+                              ))}
+                            </select>
+                          </label>
+                        </>
+                      )}
+                      {!isSatinLine && !isPhoto && !isStitches && (
+                        <NumField label={selected.type === 'fill_satin' ? '最大針目長 / 分割 (mm)' : '針目の長さ (mm)'} value={selected.stitch_length} step={0.1} onChange={(v) => update({ stitch_length: v })} />
+                      )}
+                      {!(isPhoto && selected.photo?.mode === 'color') && !isStitches && (
+                        <>
+                          <label className="flex items-center gap-2">
+                            糸色 <input type="color" value={selected.color} onChange={(e) => update({ color: e.target.value })} />
+                          </label>
+                          <ThreadPicker color={selected.color} threads={threads} onPick={(hex) => update({ color: hex })} />
+                        </>
+                      )}
+                      <button className={`${btn} flex items-center gap-1.5 text-red-700`} onClick={() => remove(selected.id)}>
+                        <Trash2 size={14} strokeWidth={1.75} />削除
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+
+              {tab === 'order' && (
+                <SewingOrderPanel
+                  shapes={shapes}
+                  selectedId={selectedId}
+                  onSelect={(id) => {
+                    setTool('select')
+                    setSelectedId(id)
+                  }}
+                  onMove={move}
+                  onToggleVisible={toggleVisible}
+                />
+              )}
+
+              {tab === 'reference' && (
+                <>
+                  <section className="space-y-2">
+                    <p className="truncate text-xs text-slate-600" title={refName ?? ''}>{refName ? `現在: ${refName}` : '下絵なし'}</p>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/svg+xml"
+                      className="w-full text-xs"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0]
+                        e.target.value = ''
+                        if (f) void canvas.current?.loadReference(f).then(() => {
+                          setRefName(f.name)
+                          setRefVersion((v) => v + 1)
+                        })
+                      }}
+                    />
+                    <label className="block">
+                      不透明度 {reference.opacity.toFixed(2)}
+                      <input type="range" min={0} max={1} step={0.05} value={reference.opacity} className="w-full"
+                        onChange={(e) => setReference({ ...reference, opacity: Number(e.target.value) })} />
+                    </label>
+                    {([['locked', '位置・サイズロック'], ['grayscale', 'グレースケール'], ['invert', '反転']] as const).map(([k, label]) => (
+                      <label key={k} className="flex items-center gap-2">
+                        <input type="checkbox" checked={reference[k]} onChange={(e) => setReference({ ...reference, [k]: e.target.checked })} />
+                        {label}
+                      </label>
+                    ))}
+                  </section>
+                  <hr />
+                  <AutoPunchPanel hasReference={hasReference} busy={punch.busy} error={punch.error} lastCount={punch.count} onRun={runAutoPunch} />
+                  <hr />
+                  <PhotoStitchPanel hasReference={hasReference} onCreate={(m, c) => void createPhoto(m, c)} />
+                </>
+              )}
+
+              {tab === 'import' && (
+                <>
+                  <SvgImportPanel onImport={importSvg} />
+                  <hr />
+                  <section className="space-y-2">
+                    <h2 className="font-semibold">PES 読み込み</h2>
+                    <button className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100" onClick={() => pesInput.current?.click()}>
+                      PES / PEC ファイルを開く
+                    </button>
+                    <p className="text-xs text-slate-500">既存の刺繍データを縫いデータとして追加します。シミュレーション・糸量の計算・v6 での書き出しに使えます。</p>
+                  </section>
+                </>
+              )}
+
+              {tab === 'stitch' && (
+                <>
+                  <section className="space-y-2">
+                    <button className={`${btnOn} w-full`} disabled={busy || !hasVisible} onClick={generate}>
+                      {busy ? '演算中…' : 'ステッチ生成'}
+                    </button>
+                    {error && <p className="break-all text-xs text-red-600">{error}</p>}
+                    {result ? (
+                      <dl className="grid grid-cols-2 gap-1 text-xs">
+                        <dt>針数</dt><dd>{result.stats.stitch_count.toLocaleString()}</dd>
+                        <dt>上糸</dt><dd>{result.stats.thread_length_m.toFixed(1)} m</dd>
+                        <dt>下糸</dt><dd>{result.stats.bobbin_length_m.toFixed(1)} m</dd>
+                        <dt>縫製時間</dt><dd>約 {result.stats.estimated_minutes.toFixed(1)} 分</dd>
+                      </dl>
+                    ) : (
+                      <p className="text-xs text-slate-500">生成すると針数・糸量・縫製時間を表示します。</p>
+                    )}
+                  </section>
+                  <hr />
+                  <AnalysisPanel
+                    disabled={!hasVisible}
+                    result={analysisState?.res ?? null}
+                    stale={!!analysisState && !analysisValid}
+                    overlay={overlay}
+                    onOverlayChange={setOverlay}
+                    onRun={runAnalysis}
+                    onSelectShape={(id) => {
+                      setTool('select')
+                      setSelectedId(id)
+                    }}
+                    onApply={applyPull}
+                  />
+                </>
+              )}
+
+              {tab === 'patch' && (
+                <PatchPanel
+                  name={projectName}
+                  disabled={!hasVisible}
+                  cut={cut}
+                  onCompute={computeCut}
+                  onAddBorder={addBorder}
+                />
+              )}
+
+              {tab === 'export' && (
+                <ExportPanel
+                  name={projectName}
+                  disabled={!hasVisible}
+                  onExport={(name, version) => api.exportPes({ ...exportRequest(name), version })}
+                />
+              )}
+            </div>
+          </aside>
+        )}
+        {/* PES 入力はタブを閉じても参照できるよう常設 */}
+        <input ref={pesInput} type="file" accept=".pes,.pec" className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            e.target.value = ''
+            if (f) void importPes(f)
+          }} />
+
+        {/* 右端: タブ切り替え */}
+        <nav className="flex w-16 shrink-0 flex-col items-center gap-1 border-l bg-white py-2" aria-label="詳細設定">
+          {TABS.map((t) => (
+            <RailBtn key={t.id} icon={t.icon} label={t.label} active={panelOpen && tab === t.id}
+              onClick={() => (panelOpen && tab === t.id ? setPanelOpen(false) : openTab(t.id))} />
+          ))}
+        </nav>
       </div>
       {lettering && (
         <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 text-white">文字入れを準備中…</div>}>
@@ -845,6 +927,41 @@ export default function App() {
       )}
       {simPlan && <Simulator plan={simPlan} hoopMm={HOOP} onClose={() => setSimPlan(null)} />}
     </div>
+  )
+}
+
+type IconType = typeof Square
+
+function Divider() {
+  return <span className="mx-1 h-6 border-l" />
+}
+
+function IconBtn({ icon: Icon, label, shortcut, disabled, onClick }: { icon: IconType; label: string; shortcut?: string; disabled?: boolean; onClick: () => void }) {
+  return (
+    <button className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 disabled:opacity-30 disabled:hover:bg-transparent"
+      title={shortcut ? `${label} (${shortcut})` : label} aria-label={label} disabled={disabled} onClick={onClick}>
+      <Icon size={18} strokeWidth={1.75} />
+    </button>
+  )
+}
+
+function TextIconBtn({ icon: Icon, primary, disabled, onClick, children }: { icon: IconType; primary?: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button disabled={disabled} onClick={onClick}
+      className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-sm disabled:opacity-40 ${primary ? 'bg-blue-600 text-white hover:bg-blue-700' : 'border border-slate-300 text-slate-700 hover:bg-slate-100'}`}>
+      <Icon size={16} strokeWidth={1.75} />
+      {children}
+    </button>
+  )
+}
+
+function RailBtn({ icon: Icon, label, active, onClick }: { icon: IconType; label: string; active?: boolean; onClick: () => void }) {
+  return (
+    <button aria-pressed={active} title={label} onClick={onClick}
+      className={`flex w-12 flex-col items-center gap-0.5 rounded-md py-1.5 text-[10px] leading-tight ${active ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-slate-100'}`}>
+      <Icon size={20} strokeWidth={1.75} />
+      {label}
+    </button>
   )
 }
 
