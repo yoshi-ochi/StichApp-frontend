@@ -73,7 +73,7 @@ export function serializeProject(p: ProjectInput): ProjectFile {
 
 // ---- 読み込み (検証付き) ----
 
-const STITCH_TYPES: StitchType[] = ['fill_tatami', 'fill_satin', 'satin_line', 'running', 'triple_running', 'photo']
+const STITCH_TYPES: StitchType[] = ['fill_tatami', 'fill_satin', 'satin_line', 'running', 'triple_running', 'photo', 'stitches']
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isVec = (v: unknown) => isObj(v) && isNum(v.x) && isNum(v.y)

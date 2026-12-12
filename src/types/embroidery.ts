@@ -1,7 +1,26 @@
 // バックエンドとの共有データ構造 (仕様書 2.3 の JSON payload 準拠)
 // 座標の単位はすべて mm、原点はフープ左上。
 
-export type StitchType = 'fill_tatami' | 'fill_satin' | 'satin_line' | 'running' | 'triple_running' | 'photo'
+export type StitchType = 'fill_tatami' | 'fill_satin' | 'satin_line' | 'running' | 'triple_running' | 'photo' | 'stitches'
+
+/** 読み込んだ縫いデータの 1 色分の針落ち列 */
+export interface StitchDataBlock {
+  color: string
+  points: Point[]
+}
+
+export interface ImportPesResponse {
+  version: string
+  label: string
+  stitch_count: number
+  jumps: number
+  trims: number
+  width_mm: number
+  height_mm: number
+  threads: { color: string; number: string | null; name: string }[]
+  /** 図案の左上を原点とする mm */
+  blocks: StitchDataBlock[]
+}
 
 export const FILL_TYPES: StitchType[] = ['fill_tatami', 'fill_satin']
 /** 閉パスは塗りのほか、輪郭だけを縫うライン系も選べる */
@@ -57,6 +76,8 @@ export interface StitchPath {
   holes: Point[][]
   /** フォトステッチ (coordinates は画像の [左上, 右上, 右下, 左下]) */
   photo?: PhotoOptions & { image: string }
+  /** 読み込んだ縫いデータ (coordinates は枠の 4 隅、points は枠に対する 0..1) */
+  stitch_blocks?: StitchDataBlock[]
 }
 
 export interface GenerateRequest {

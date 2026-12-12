@@ -57,6 +57,7 @@ export const DEFAULT_LENGTH: Record<StitchType, number> = {
   running: 2.5,
   triple_running: 2.5,
   photo: 3.0,
+  stitches: 3.0,
 }
 
 export function newShape(model: PathModel): ShapeDoc {
@@ -80,6 +81,10 @@ export function newShape(model: PathModel): ShapeDoc {
 const toMm = (v: { x: number; y: number }): Point => [v.x / PX_PER_MM, v.y / PX_PER_MM]
 
 export function toStitchPath({ model, visible: _v, photo, text: _t, ...meta }: ShapeDoc): StitchPath {
+  if (meta.type === 'stitches') {
+    // 読み込んだ縫いデータ: 枠の 4 隅と 0..1 の針落ちをそのまま渡す
+    return { ...meta, closed: true, coordinates: model.anchors.slice(0, 4).map(toMm), holes: [] }
+  }
   if (meta.type === 'photo' && photo) {
     // 角の 4 点をそのまま渡す (曲線化しない)
     const { image_id, ...opts } = photo
