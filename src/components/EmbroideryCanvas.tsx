@@ -82,7 +82,13 @@ const THREAD_MM = 0.3
 const DRAG_PX = 3
 /** フリーハンドの点の間隔 (mm) */
 const FREEHAND_STEP_MM = 1.5
-const PREVIEW_STYLE = { fill: 'transparent', stroke: '#2563eb', strokeWidth: 1.5, strokeDashArray: [4, 3], selectable: false, evented: false }
+FabricObject.ownDefaults.borderColor = '#826897'
+FabricObject.ownDefaults.cornerColor = '#ffffff'
+FabricObject.ownDefaults.cornerStrokeColor = '#403d6e'
+FabricObject.ownDefaults.transparentCorners = false
+FabricObject.ownDefaults.cornerSize = 9
+
+const PREVIEW_STYLE = { fill: 'transparent', stroke: '#5c4f86', strokeWidth: 1.5, strokeDashArray: [4, 3], selectable: false, evented: false }
 
 const isTyping = (e: KeyboardEvent) => {
   const t = e.target as HTMLElement | null
@@ -120,6 +126,9 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedIds, tool, prese
       height: hoopMm.height * PX_PER_MM,
       backgroundColor: '#ffffff',
       preserveObjectStacking: true,
+      // 範囲選択の色 (テーマ Indigo hour)
+      selectionColor: 'rgba(130, 104, 151, 0.12)',
+      selectionBorderColor: '#826897',
     })
     canvasRef.current = canvas
     const editor = new NodeEditor(canvas, (id, model) => latest.current.onGeometry([{ id, model }]))
@@ -140,7 +149,7 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedIds, tool, prese
       new Rect({
         left: 0, top: 0, originX: 'left', originY: 'top',
         width: hoopMm.width * PX_PER_MM - 1, height: hoopMm.height * PX_PER_MM - 1,
-        fill: 'transparent', stroke: '#cbd5e1', strokeDashArray: [6, 4],
+        fill: 'transparent', stroke: '#cbc6d6', strokeDashArray: [6, 4],
         selectable: false, evented: false, excludeFromExport: true,
       }),
     )
@@ -510,12 +519,12 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedIds, tool, prese
     const lines: FabricObject[] = []
     if (view.grid && view.gridMm > 0) {
       const g = view.gridMm * PX_PER_MM
-      const style = { stroke: '#e2e8f0', strokeWidth: 1, selectable: false, evented: false, objectCaching: false }
+      const style = { stroke: '#eeebf3', strokeWidth: 1, selectable: false, evented: false, objectCaching: false }
       for (let x = g; x < W; x += g) lines.push(new Line([x, 0, x, H], style))
       for (let y = g; y < H; y += g) lines.push(new Line([0, y, W, y], style))
     }
     if (view.guides) {
-      const style = { stroke: '#93c5fd', strokeWidth: 1, strokeDashArray: [6, 4], selectable: false, evented: false, objectCaching: false }
+      const style = { stroke: '#dba29e', strokeWidth: 1, strokeDashArray: [6, 4], selectable: false, evented: false, objectCaching: false }
       lines.push(new Line([W / 2, 0, W / 2, H], style), new Line([0, H / 2, W, H / 2], style))
     }
     if (lines.length) {
@@ -646,7 +655,7 @@ export function EmbroideryCanvas({ ref, hoopMm, shapes, selectedIds, tool, prese
         if (p.length < 3) continue
         items.push(
           new Polyline([...p, p[0]].map(([x, y]) => ({ x: x * PX_PER_MM, y: y * PX_PER_MM })), {
-            fill: 'transparent', stroke: '#7c3aed', strokeWidth: 1.5, strokeDashArray: [3, 3], objectCaching: false,
+            fill: 'transparent', stroke: '#826897', strokeWidth: 1.5, strokeDashArray: [3, 3], objectCaching: false,
           }),
         )
       }

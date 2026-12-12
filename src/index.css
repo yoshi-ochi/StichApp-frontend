@@ -1,5 +1,69 @@
 @import "tailwindcss";
 
+/*
+ * テーマ「Indigo hour」
+ *   0% #23284F / 25% #403D6E / 50% #826897 / 75% #DBA29E / 100% #F4C99E
+ * 既存のクラス (blue / slate / amber) をこの配色のスケールに置き換える。
+ * キャンバス (刺繍枠) は白のまま。
+ */
+@theme {
+  /* アクセント: インディゴ〜モーブ */
+  --color-blue-50: #f4f2f8;
+  --color-blue-100: #e7e2f0;
+  --color-blue-200: #d0c6e1;
+  --color-blue-300: #b3a3cc;
+  --color-blue-400: #9a85b5;
+  --color-blue-500: #826897;
+  --color-blue-600: #5c4f86;
+  --color-blue-700: #403d6e;
+  --color-blue-800: #312f5c;
+  --color-blue-900: #23284f;
+  --color-blue-950: #181b38;
+
+  /* ニュートラル: わずかにインディゴを含むグレー */
+  --color-slate-50: #f8f7fa;
+  --color-slate-100: #efedf3;
+  --color-slate-200: #e2dfe9;
+  --color-slate-300: #cbc6d6;
+  --color-slate-400: #9d97ad;
+  --color-slate-500: #726c84;
+  --color-slate-600: #575269;
+  --color-slate-700: #403c52;
+  --color-slate-800: #2b2940;
+  --color-slate-900: #1c1b2e;
+  --color-slate-950: #121120;
+
+  /* 注意・強調: ローズ〜ピーチ */
+  --color-amber-50: #fdf6ee;
+  --color-amber-100: #fbe9d6;
+  --color-amber-200: #f7d7b5;
+  --color-amber-300: #f4c99e;
+  --color-amber-400: #e8b28f;
+  --color-amber-500: #dba29e;
+  --color-amber-600: #c07f74;
+  --color-amber-700: #9a5a4f;
+  --color-amber-800: #7a463e;
+  --color-amber-900: #5e3631;
+
+  --color-indigo-hour-0: #23284f;
+  --color-indigo-hour-25: #403d6e;
+  --color-indigo-hour-50: #826897;
+  --color-indigo-hour-75: #dba29e;
+  --color-indigo-hour-100: #f4c99e;
+}
+
 html, body, #root {
   height: 100%;
+}
+
+/* グラデーション (横) */
+.ih-gradient {
+  background: linear-gradient(90deg, #23284f 0%, #403d6e 25%, #826897 50%, #dba29e 75%, #f4c99e 100%);
+}
+
+/* タイトルバー: 濃いインディゴに斜線 (ハッチング・周期 11px) */
+.ih-titlebar {
+  background:
+    repeating-linear-gradient(135deg, rgb(255 255 255 / 0.06) 0 1.5px, transparent 1.5px 11px),
+    linear-gradient(90deg, #23284f 0%, #2c2f5c 55%, #403d6e 100%);
 }

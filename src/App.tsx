@@ -721,25 +721,27 @@ export default function App() {
   return (
     <div className="flex h-full flex-col bg-slate-50 text-slate-800">
       {/* タイトル行 + リボンタブ */}
-      <div className="flex h-9 shrink-0 items-end gap-2 border-b bg-white px-3">
+      <div className="ih-titlebar flex h-9 shrink-0 items-end gap-2 px-3 text-white">
         <div className="flex h-full items-center gap-2">
-          <Spool size={18} strokeWidth={1.75} className="text-blue-600" />
+          <Spool size={18} strokeWidth={1.75} className="text-amber-300" />
           <h1 className="shrink-0 font-semibold">StichApp</h1>
         </div>
         <div className="ml-3 flex h-full items-end gap-1" role="tablist" aria-label="リボン">
           {([['home', 'ホーム'], ['view', '表示'], ...(lead ? [['shape', '図形']] : [])] as ['home' | 'view' | 'shape', string][]).map(([id, label]) => (
             <button key={id} role="tab" aria-selected={(ribbonTab === 'shape' && !lead ? 'home' : ribbonTab) === id} onClick={() => setRibbonTab(id)}
-              className={`-mb-px rounded-t border px-4 py-1 text-sm ${id === 'shape' ? 'border-t-2 border-t-amber-400' : ''} ${(ribbonTab === 'shape' && !lead ? 'home' : ribbonTab) === id ? 'border-slate-200 border-b-white bg-white font-medium text-blue-700' : 'border-transparent text-slate-600 hover:bg-slate-100'}`}>
+              className={`-mb-px rounded-t border px-4 py-1 text-sm ${id === 'shape' ? 'border-t-2 border-t-amber-400' : ''} ${(ribbonTab === 'shape' && !lead ? 'home' : ribbonTab) === id ? 'border-transparent bg-white font-medium text-blue-800' : 'border-transparent text-white/75 hover:bg-white/10 hover:text-white'}`}>
               {label}
             </button>
           ))}
         </div>
         <div className="ml-auto flex h-full items-center gap-1">
           <input value={projectName} maxLength={64} aria-label="プロジェクト名" title="プロジェクト名 (保存ファイル名・PES のデザイン名)"
-            className="w-40 shrink-0 rounded border border-slate-300 px-2 py-0.5 text-sm" onChange={(e) => setProjectName(e.target.value)} />
-          <span className={`w-3 text-center text-blue-600 ${dirty ? '' : 'invisible'}`} title="未保存の変更があります">●</span>
+            className="w-40 shrink-0 rounded border border-white/20 bg-white/10 px-2 py-0.5 text-sm text-white placeholder:text-white/50 focus:bg-white/15 focus:outline-none" onChange={(e) => setProjectName(e.target.value)} />
+          <span className={`w-3 text-center text-amber-300 ${dirty ? '' : 'invisible'}`} title="未保存の変更があります">●</span>
         </div>
       </div>
+
+      <div className="ih-gradient h-1 shrink-0" aria-hidden />
 
       {/* リボン */}
       <div className="flex shrink-0 overflow-x-auto border-b bg-white">
