@@ -11,7 +11,7 @@ export function isControl(o: FabricObject | undefined | null): o is Control {
   return !!o && 'stichCtl' in o
 }
 
-const COLOR = '#2563eb'
+const COLOR = '#5c4f86'
 
 export class NodeEditor {
   target: ShapeObject | null = null
